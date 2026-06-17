@@ -1,0 +1,67 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: snaf-app
+
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/snaf}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:12345}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: none
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+
+  mail:
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    # KHÔNG hard-code credential — set qua biến môi trường
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+
+app:
+  otp:
+    length: 6
+    max-sends-per-hour: 5   # chống spam OTP
+    max-verify-attempts: 5  # chống brute-force OTP
+
+  jwt:
+    # HS256 yêu cầu secret >= 32 bytes, production PHẢI set qua biến môi trường JWT_SECRET
+    secret: ${JWT_SECRET:snaf-dev-secret-change-me-min-32-bytes-long-2026}
+    access-token-ttl: 1800  # access token sống 30 phút (giây)
+
+  # Hàng đợi gửi mail OTP qua Redis Stream (nằm trên Redis persistent)
+  mail-queue:
+    stream: ${MAIL_QUEUE_STREAM:stream:mail}
+    group: ${MAIL_QUEUE_GROUP:mail-consumers}
+    maxlen: ${MAIL_QUEUE_MAXLEN:10000}   # chặn trần stream (~), tránh phình vô hạn
+
+  # Hai Redis tách theo mục đích (xem RedisConfig):
+  redis:
+    persistent:           # AOF + no-evict: OTP, refresh token, blacklist, stream/queue
+      host: ${REDIS_PERSISTENT_HOST:localhost}
+      port: ${REDIS_PERSISTENT_PORT:6379}
+      password: ${REDIS_PERSISTENT_PASSWORD:}
+    cache:                # LRU + ephemeral: cache thật (chưa dùng), kết nối lazy
+      host: ${REDIS_CACHE_HOST:localhost}
+      port: ${REDIS_CACHE_PORT:6380}
+      password: ${REDIS_CACHE_PASSWORD:}

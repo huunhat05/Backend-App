@@ -10,6 +10,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 import lombok.experimental.SuperBuilder;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.Set;
@@ -33,6 +34,15 @@ public class Account extends BaseEntity {
     @Column(name = "status", nullable = false, length = 20)
     @Builder.Default
     private AccountStatus status = AccountStatus.UNVERIFIED;
+
+    @Column(name = "full_name", nullable = false, length = 100)
+    private String fullName;
+
+    @Column(name = "dob", nullable = false)
+    private LocalDate dob;
+
+    @Column(name = "gender", nullable = false, length = 10)
+    private String gender;
 
     @Column(name = "email_verified_at")
     private LocalDateTime emailVerifiedAt;

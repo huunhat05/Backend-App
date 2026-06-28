@@ -77,12 +77,25 @@ public class MailStreamConfig {
             redisTemplate.opsForStream().createGroup(streamKey, ReadOffset.latest(), group);
             log.info("Đã tạo consumer group '{}' trên stream '{}'", group, streamKey);
         } catch (Exception e) {
-            if (e.getMessage() != null && e.getMessage().contains("BUSYGROUP")) {
+            // Lettuce bọc lỗi: RedisSystemException("Error in execution") -> cause là
+            // RedisBusyException("BUSYGROUP ..."). Phải quét cả chuỗi cause, không chỉ
+            // message ngoài cùng — nếu không group đã tồn tại sẽ làm app crash khi restart.
+            if (isBusyGroup(e)) {
                 log.debug("Consumer group '{}' đã tồn tại trên stream '{}'", group, streamKey);
             } else {
                 throw e; // lỗi khác BUSYGROUP → để nổi lên, đừng chạy tiếp âm thầm
             }
         }
+    }
+
+    /** True nếu bất kỳ tầng cause nào báo BUSYGROUP (consumer group đã tồn tại). */
+    private boolean isBusyGroup(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t.getMessage() != null && t.getMessage().contains("BUSYGROUP")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Mỗi instance một consumer name riêng (theo hostname) để scale + reclaim đúng. */

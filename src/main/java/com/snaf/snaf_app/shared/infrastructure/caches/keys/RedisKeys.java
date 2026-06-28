@@ -41,7 +41,7 @@ public class RedisKeys {
         return "rate:otp-verify:" + type.toLowerCase() + ":" + email.toLowerCase();
     }
 
-    public static final long TTL_REFRESH_TOKEN   = 30 * 24 * 3600L; // 30 ngày
+    public static final long TTL_REFRESH_TOKEN   = 14 * 24 * 3600L; // 14 ngày
     public static final long TTL_OTP             = 5 * 60L;         // 5 phút
     public static final long TTL_OTP_RATE_LIMIT  = 60 * 60L;        // 1 giờ
 

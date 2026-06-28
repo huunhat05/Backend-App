@@ -15,7 +15,7 @@
 	<description>snaf-app</description>
 
 	<properties>
-		<java.version>25</java.version>
+		<java.version>21</java.version>
 	</properties>
 
 	<dependencies>
@@ -41,6 +41,12 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-validation</artifactId>
+		</dependency>
+
+		<!-- Actuator (health endpoint cho Docker healthcheck) -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-actuator</artifactId>
 		</dependency>
 
 		<!-- Redis -->
@@ -69,9 +75,12 @@
 		</dependency>
 
 		<!-- Flyway -->
+		<!-- Spring Boot 4.x đã module hoá auto-config: chỉ flyway-core KHÔNG đủ để
+		     FlywayAutoConfiguration kích hoạt (migration sẽ không chạy, không tạo bảng).
+		     PHẢI dùng starter này — nó kéo theo spring-boot-flyway (autoconfig) + flyway-core. -->
 		<dependency>
-			<groupId>org.flywaydb</groupId>
-			<artifactId>flyway-core</artifactId>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-flyway</artifactId>
 		</dependency>
 		<dependency>
 			<groupId>org.flywaydb</groupId>

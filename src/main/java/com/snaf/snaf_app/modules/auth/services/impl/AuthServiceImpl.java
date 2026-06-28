@@ -84,6 +84,9 @@ public class AuthServiceImpl implements AuthService {
         Account account = Account.builder()
                 .email(email)
                 .passwordHash(passwordEncoder.encode(request.getPassword()))
+                .fullName(request.getFullName().trim())
+                .dob(request.getDob())
+                .gender(request.getGender())
                 .status(AccountStatus.UNVERIFIED) // set rõ trong code, không dựa vào DB default
                 .roles(Set.of(userRole))
                 .build();

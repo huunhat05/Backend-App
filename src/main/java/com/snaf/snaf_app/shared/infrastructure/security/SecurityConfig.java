@@ -34,6 +34,10 @@ public class SecurityConfig {
             "/swagger-ui/**",
             "/swagger-ui.html",
             "/v3/api-docs/**",
+            // Health endpoint cho Docker healthcheck (wget không gửi token).
+            // Chỉ mở /health, KHÔNG mở toàn bộ /actuator/** để tránh lộ info/env/metrics.
+            "/actuator/health",
+            "/actuator/health/**",
     };
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;

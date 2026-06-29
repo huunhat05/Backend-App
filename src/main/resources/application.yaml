@@ -66,6 +66,19 @@ app:
     group: ${MAIL_QUEUE_GROUP:mail-consumers}
     maxlen: ${MAIL_QUEUE_MAXLEN:10000}   # chặn trần stream (~), tránh phình vô hạn
 
+  # Remote config & feature flags — Flagsmith
+  # FLAGSMITH_ENV_KEY và FLAGSMITH_API_URL đã được set trong .env / docker-compose.
+  # refresh-interval-ms : khoảng cách giữa hai lần background refresh (default 30 s).
+  # connect-timeout-ms  : timeout kết nối TCP tới Flagsmith edge API (default 2 s).
+  # read-timeout-ms     : timeout đọc response từ Flagsmith (default 2 s).
+  # Nếu timeout hoặc lỗi → giữ nguyên last-good snapshot; app không bị down.
+  flagsmith:
+    api-url: ${FLAGSMITH_API_URL:https://edge.api.flagsmith.com/api/v1/}
+    environment-key: ${FLAGSMITH_ENV_KEY:}
+    refresh-interval-ms: 30000
+    connect-timeout-ms: 2000
+    read-timeout-ms: 2000
+
   # Hai Redis tách theo mục đích (xem RedisConfig):
   redis:
     persistent:           # AOF + no-evict: OTP, refresh token, blacklist, stream/queue

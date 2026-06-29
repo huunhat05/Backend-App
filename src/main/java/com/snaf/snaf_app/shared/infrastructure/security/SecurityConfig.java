@@ -31,6 +31,10 @@ public class SecurityConfig {
             "/api/v1/auth/login",
             "/api/v1/auth/refresh",
             "/api/v1/auth/logout",
+            // Cấu hình cập nhật app, thông báo, và status gộp — client gọi khi khởi động, không cần đăng nhập
+            "/api/v1/app/update-config",
+            "/api/v1/app/announcement",
+            "/api/v1/app/status",
             "/swagger-ui/**",
             "/swagger-ui.html",
             "/v3/api-docs/**",
@@ -41,6 +45,7 @@ public class SecurityConfig {
     };
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final MaintenanceFilter maintenanceFilter;
     private final RestAuthenticationEntryPoint authenticationEntryPoint;
     private final RestAccessDeniedHandler accessDeniedHandler;
 
@@ -58,6 +63,8 @@ public class SecurityConfig {
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler)
                 )
+                // Kiểm tra bảo trì trước JWT (503 phải trả trước khi parse token)
+                .addFilterBefore(maintenanceFilter, JwtAuthenticationFilter.class)
                 // Xác thực JWT trước khi vào các filter authentication mặc định
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 

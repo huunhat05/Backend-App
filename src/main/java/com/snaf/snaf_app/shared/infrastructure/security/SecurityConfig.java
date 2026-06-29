@@ -63,8 +63,12 @@ public class SecurityConfig {
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler)
                 )
-                // Kiểm tra bảo trì trước JWT (503 phải trả trước khi parse token)
-                .addFilterBefore(maintenanceFilter, JwtAuthenticationFilter.class)
+                // Kiểm tra bảo trì trước JWT (503 phải trả trước khi parse token).
+                // Mốc phải là filter built-in có order đăng ký (UsernamePasswordAuthenticationFilter) —
+                // KHÔNG dùng JwtAuthenticationFilter (custom, chưa có order) làm mốc, sẽ ném
+                // IllegalArgumentException "does not have a registered order". maintenanceFilter
+                // được add TRƯỚC jwtAuthenticationFilter nên vẫn chạy trước trong chuỗi filter.
+                .addFilterBefore(maintenanceFilter, UsernamePasswordAuthenticationFilter.class)
                 // Xác thực JWT trước khi vào các filter authentication mặc định
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 

@@ -1,15 +1,21 @@
 package com.snaf.snaf_app.modules.auth.services;
 
+import com.snaf.snaf_app.modules.auth.dto.request.ForgotPasswordRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.LoginRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.RefreshTokenRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.RegisterRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.ResendOtpRequest;
+import com.snaf.snaf_app.modules.auth.dto.request.ResetPasswordRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.VerifyOtpRequest;
 import com.snaf.snaf_app.modules.auth.dto.response.TokenResponse;
+import com.snaf.snaf_app.modules.auth.dto.response.UserResponse;
+
+import java.util.UUID;
 
 public interface AuthService {
 
     String OTP_TYPE_REGISTER = "register";
+    String OTP_TYPE_RESET_PASSWORD = "reset_password";
 
     /**
      * Đăng ký account mới: tạo account UNVERIFIED + gán role USER,
@@ -49,4 +55,26 @@ public interface AuthService {
      * @param authorizationHeader header Authorization (Bearer ...), có thể null
      */
     void logout(RefreshTokenRequest request, String authorizationHeader);
+
+    /**
+     * Quên mật khẩu: sinh OTP đặt lại mật khẩu và gửi qua email.
+     * Chống dò email (user enumeration): luôn trả về như nhau dù email
+     * có tồn tại hay không — chỉ thực sự gửi OTP khi account tồn tại & ACTIVE.
+     */
+    void forgotPassword(ForgotPasswordRequest request);
+
+    /**
+     * Đặt lại mật khẩu bằng OTP: verify mã (type reset_password),
+     * cập nhật mật khẩu mới (BCrypt) cho account ACTIVE.
+     */
+    void resetPassword(ResetPasswordRequest request);
+
+    /**
+     * Lấy thông tin profile của account đang đăng nhập.
+     * Fetch kèm roles (EntityGraph) để tránh LazyInitializationException.
+     *
+     * @param accountId UUID của account lấy từ JWT principal
+     * @return UserResponse chứa id, email, status, roles, emailVerifiedAt, createdAt
+     */
+    UserResponse getCurrentUser(UUID accountId);
 }

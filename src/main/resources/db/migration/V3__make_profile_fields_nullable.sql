@@ -1,0 +1,4 @@
+ALTER TABLE accounts
+    ALTER COLUMN full_name DROP NOT NULL,
+    ALTER COLUMN dob       DROP NOT NULL,
+    ALTER COLUMN gender    DROP NOT NULL;

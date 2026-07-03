@@ -35,13 +35,13 @@ public class Account extends BaseEntity {
     @Builder.Default
     private AccountStatus status = AccountStatus.UNVERIFIED;
 
-    @Column(name = "full_name", nullable = false, length = 100)
+    @Column(name = "full_name", length = 100)
     private String fullName;
 
-    @Column(name = "dob", nullable = false)
+    @Column(name = "dob")
     private LocalDate dob;
 
-    @Column(name = "gender", nullable = false, length = 10)
+    @Column(name = "gender", length = 10)
     private String gender;
 
     @Column(name = "email_verified_at")

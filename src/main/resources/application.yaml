@@ -36,24 +36,23 @@ spring:
     locations: classpath:db/migration
     baseline-on-migrate: true
 
-  mail:
-    host: ${MAIL_HOST:smtp.gmail.com}
-    port: ${MAIL_PORT:587}
-    # KHÔNG hard-code credential — set qua biến môi trường
-    username: ${MAIL_USERNAME:}
-    password: ${MAIL_PASSWORD:}
-    properties:
-      mail:
-        smtp:
-          auth: true
-          starttls:
-            enable: true
-
 app:
   otp:
     length: 6
     max-sends-per-hour: 5   # chống spam OTP
     max-verify-attempts: 5  # chống brute-force OTP
+
+  # Gửi email giao dịch (OTP) qua Brevo HTTP API (KHÔNG dùng Spring Mail/SMTP nữa).
+  # api-key : Brevo API key loại xkeysib-... (SMTP & API → API Keys). PHẢI set qua .env.
+  # sender  : địa chỉ/tên người gửi; domain sender PHẢI được verify trên Brevo.
+  # timeout : bảo vệ luồng gửi mail khỏi Brevo chậm/chết.
+  brevo:
+    api-url: ${BREVO_API_URL:https://api.brevo.com/v3/}
+    api-key: ${BREVO_API_KEY:}
+    sender-email: ${BREVO_SENDER_EMAIL:no-reply@mail.xemtruyen.live}
+    sender-name: ${BREVO_SENDER_NAME:Snaf}
+    connect-timeout-ms: 3000
+    read-timeout-ms: 5000
 
   jwt:
     # HS256 yêu cầu secret >= 32 bytes, production PHẢI set qua biến môi trường JWT_SECRET
@@ -65,6 +64,9 @@ app:
     stream: ${MAIL_QUEUE_STREAM:stream:mail}
     group: ${MAIL_QUEUE_GROUP:mail-consumers}
     maxlen: ${MAIL_QUEUE_MAXLEN:10000}   # chặn trần stream (~), tránh phình vô hạn
+    concurrency: ${MAIL_QUEUE_CONCURRENCY:4}               # số consumer/thread xử lý song song mỗi instance
+    reclaim-min-idle-ms: ${MAIL_QUEUE_RECLAIM_MIN_IDLE_MS:60000}   # ngưỡng idle để reclaimer XCLAIM lại message pending
+    max-delivery-attempts: ${MAIL_QUEUE_MAX_DELIVERY_ATTEMPTS:3}   # quá số lần này thì ack-bỏ (poison message)
 
   # Remote config & feature flags — Flagsmith
   # FLAGSMITH_ENV_KEY và FLAGSMITH_API_URL đã được set trong .env / docker-compose.

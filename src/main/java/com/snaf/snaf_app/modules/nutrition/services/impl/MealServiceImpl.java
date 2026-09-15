@@ -1,0 +1,302 @@
+package com.snaf.snaf_app.modules.nutrition.services.impl;
+
+import tools.jackson.databind.JsonNode;
+import com.snaf.snaf_app.modules.nutrition.dto.request.AddMealItemsRequest;
+import com.snaf.snaf_app.modules.nutrition.dto.request.MealItemRequest;
+import com.snaf.snaf_app.modules.nutrition.dto.response.MealItemResponse;
+import com.snaf.snaf_app.modules.nutrition.dto.response.MealResponse;
+import com.snaf.snaf_app.modules.nutrition.dto.response.NutritionDayResponse;
+import com.snaf.snaf_app.modules.nutrition.entity.Meal;
+import com.snaf.snaf_app.modules.nutrition.entity.MealItem;
+import com.snaf.snaf_app.modules.nutrition.enums.MealSource;
+import com.snaf.snaf_app.modules.nutrition.enums.MealType;
+import com.snaf.snaf_app.modules.nutrition.repository.MealRepository;
+import com.snaf.snaf_app.modules.nutrition.services.MealService;
+import com.snaf.snaf_app.modules.profile.entity.WeightLog;
+import com.snaf.snaf_app.modules.profile.repository.WeightLogRepository;
+import com.snaf.snaf_app.modules.profile.services.ProfileService;
+import com.snaf.snaf_app.shared.common.dto.MacroTotals;
+import com.snaf.snaf_app.shared.common.dto.TargetsResponse;
+import com.snaf.snaf_app.shared.common.exception.ApiException;
+import com.snaf.snaf_app.shared.common.exception.ErrorCode;
+import com.snaf.snaf_app.shared.common.util.DateUtils;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.format.DateTimeParseException;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * B2 — nhật ký bữa ăn. Meal là aggregate root của MealItem: mọi thao tác item đi qua Meal
+ * (tìm/sửa/xóa item đều load Meal trước — xem contract "404-on-foreign-ownership": meal
+ * không thuộc account → meal_not_found; item không thuộc meal đó (dù item id có tồn tại ở
+ * meal khác) → item_not_found, KHÔNG lộ việc item đó tồn tại ở đâu).
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class MealServiceImpl implements MealService {
+
+    private final MealRepository mealRepository;
+    private final WeightLogRepository weightLogRepository;
+    private final ProfileService profileService;
+
+    @Override
+    @Transactional(readOnly = true)
+    public NutritionDayResponse getDay(UUID accountId, String rawDate) {
+        LocalDate date = DateUtils.parseAndValidate(rawDate);
+
+        // 1 query duy nhất (JOIN FETCH items qua @EntityGraph) — tránh N+1 khi build 4 slot.
+        List<Meal> meals = mealRepository.findByAccountIdAndMealDate(accountId, date);
+        Map<MealType, Meal> byType = new EnumMap<>(MealType.class);
+        meals.forEach(meal -> byType.put(meal.getMealType(), meal));
+
+        MacroTotals dayTotals = MacroTotals.zero();
+        List<MealResponse> mealResponses = new java.util.ArrayList<>();
+        for (MealType type : MealType.values()) { // thứ tự khai báo enum = BREAKFAST, LUNCH, DINNER, SNACK
+            Meal meal = byType.get(type);
+            MealResponse mealResponse = (meal != null) ? toMealResponse(meal) : emptySlot(date, type);
+            mealResponses.add(mealResponse);
+            dayTotals = dayTotals.plus(mealResponse.getTotals());
+        }
+
+        Double weightKg = weightLogRepository.findByAccountIdAndLogDate(accountId, date)
+                .map(WeightLog::getWeightKg)
+                .orElse(null);
+        TargetsResponse targets = profileService.getCurrentTargets(accountId);
+
+        return NutritionDayResponse.builder()
+                .date(date)
+                .totals(dayTotals)
+                .targets(targets)
+                .weightKg(weightKg)
+                .meals(mealResponses)
+                .build();
+    }
+
+    @Override
+    @Transactional
+    public MealResponse addMealItems(UUID accountId, AddMealItemsRequest request) {
+        LocalDate date = request.getDate();
+        DateUtils.validateRange(date);
+        MealType mealType = request.getMealType();
+
+        Meal meal = mealRepository.findByAccountIdAndMealDateAndMealType(accountId, date, mealType).orElse(null);
+        if (meal == null) {
+            meal = createMeal(accountId, date, mealType, request);
+        } else if (request.getEatenTime() != null) {
+            // Meal đã có mà request gửi eatenTime → ghi đè (note KHÔNG ghi đè ở đây, sửa qua PATCH).
+            meal.setEatenTime(request.getEatenTime());
+        }
+
+        int nextPosition = meal.getItems().stream()
+                .mapToInt(MealItem::getPosition)
+                .max()
+                .orElse(0) + 1;
+
+        for (MealItemRequest itemRequest : request.getItems()) {
+            MealItem item = MealItem.builder()
+                    .meal(meal)
+                    .name(itemRequest.getName().trim())
+                    .quantity(itemRequest.getQuantity())
+                    .unit(itemRequest.getUnit())
+                    .calories(itemRequest.getCalories())
+                    .proteinG(itemRequest.getProteinG())
+                    .fatG(itemRequest.getFatG())
+                    .carbsG(itemRequest.getCarbsG())
+                    .position(nextPosition++)
+                    .build();
+            meal.getItems().add(item);
+        }
+
+        Meal saved = mealRepository.saveAndFlush(meal);
+        log.info("Thêm {} món vào meal accountId={}, date={}, mealType={}", request.getItems().size(), accountId, date, mealType);
+        return toMealResponse(saved);
+    }
+
+    /**
+     * Tạo meal mới; chống race tạo trùng (2 request cùng account+date+mealType gần như đồng
+     * thời) qua unique constraint (account_id, meal_date, meal_type): bắt
+     * DataIntegrityViolationException rồi load lại meal (của request thắng cuộc) thay vì lỗi 500
+     * — xem contract "Chống race tạo trùng meal".
+     */
+    private Meal createMeal(UUID accountId, LocalDate date, MealType mealType, AddMealItemsRequest request) {
+        Meal created = Meal.builder()
+                .accountId(accountId)
+                .mealDate(date)
+                .mealType(mealType)
+                .eatenTime(request.getEatenTime())
+                .note(request.getNote())
+                .source(MealSource.MANUAL)
+                .build();
+        try {
+            return mealRepository.saveAndFlush(created);
+        } catch (DataIntegrityViolationException ex) {
+            log.warn("Race điều kiện khi tạo meal accountId={}, date={}, mealType={}: {}", accountId, date, mealType, ex.getMessage());
+            return mealRepository.findByAccountIdAndMealDateAndMealType(accountId, date, mealType)
+                    .orElseThrow(() -> ex);
+        }
+    }
+
+    @Override
+    @Transactional
+    public MealResponse patchMeal(UUID accountId, UUID mealId, JsonNode body) {
+        Meal meal = mealRepository.findWithItemsByIdAndAccountId(mealId, accountId)
+                .orElseThrow(() -> new ApiException(ErrorCode.MEAL_NOT_FOUND));
+
+        if (body != null && body.has("eatenTime")) {
+            JsonNode node = body.get("eatenTime");
+            if (node == null || node.isNull()) {
+                meal.setEatenTime(null);
+            } else {
+                meal.setEatenTime(parseEatenTime(node.asText()));
+            }
+        }
+
+        if (body != null && body.has("note")) {
+            JsonNode node = body.get("note");
+            if (node == null || node.isNull()) {
+                meal.setNote(null);
+            } else {
+                String note = node.asText();
+                if (note.length() > 255) {
+                    throw new ApiException(ErrorCode.VALIDATION_ERROR, "Ghi chú tối đa 255 ký tự");
+                }
+                meal.setNote(note);
+            }
+        }
+
+        Meal saved = mealRepository.saveAndFlush(meal);
+        return toMealResponse(saved);
+    }
+
+    private LocalTime parseEatenTime(String raw) {
+        try {
+            return LocalTime.parse(raw);
+        } catch (DateTimeParseException ex) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "eatenTime không hợp lệ (định dạng HH:mm)");
+        }
+    }
+
+    @Override
+    @Transactional
+    public MealResponse updateItem(UUID accountId, UUID mealId, UUID itemId, MealItemRequest request) {
+        Meal meal = mealRepository.findWithItemsByIdAndAccountId(mealId, accountId)
+                .orElseThrow(() -> new ApiException(ErrorCode.MEAL_NOT_FOUND));
+
+        MealItem item = findItemOrThrow(meal, itemId);
+
+        item.setName(request.getName().trim());
+        item.setQuantity(request.getQuantity());
+        item.setUnit(request.getUnit());
+        item.setCalories(request.getCalories());
+        item.setProteinG(request.getProteinG());
+        item.setFatG(request.getFatG());
+        item.setCarbsG(request.getCarbsG());
+
+        Meal saved = mealRepository.saveAndFlush(meal);
+        return toMealResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public MealResponse deleteItem(UUID accountId, UUID mealId, UUID itemId) {
+        Meal meal = mealRepository.findWithItemsByIdAndAccountId(mealId, accountId)
+                .orElseThrow(() -> new ApiException(ErrorCode.MEAL_NOT_FOUND));
+
+        MealItem item = findItemOrThrow(meal, itemId);
+        meal.getItems().remove(item);
+
+        if (meal.getItems().isEmpty()) {
+            LocalDate date = meal.getMealDate();
+            MealType type = meal.getMealType();
+            mealRepository.delete(meal);
+            log.info("Xóa món cuối cùng → xóa luôn meal accountId={}, mealId={}", accountId, mealId);
+            return emptySlot(date, type);
+        }
+
+        Meal saved = mealRepository.saveAndFlush(meal);
+        return toMealResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public void deleteMeal(UUID accountId, UUID mealId) {
+        Meal meal = mealRepository.findByIdAndAccountId(mealId, accountId)
+                .orElseThrow(() -> new ApiException(ErrorCode.MEAL_NOT_FOUND));
+        mealRepository.delete(meal);
+        log.info("Xóa meal accountId={}, mealId={}", accountId, mealId);
+    }
+
+    private MealItem findItemOrThrow(Meal meal, UUID itemId) {
+        return meal.getItems().stream()
+                .filter(item -> item.getId().equals(itemId))
+                .findFirst()
+                .orElseThrow(() -> new ApiException(ErrorCode.MEAL_ITEM_NOT_FOUND));
+    }
+
+    private MealResponse toMealResponse(Meal meal) {
+        List<MealItemResponse> items = meal.getItems().stream()
+                .sorted(Comparator.comparing(MealItem::getPosition))
+                .map(this::toItemResponse)
+                .toList();
+
+        MacroTotals totals = items.stream()
+                .map(item -> MacroTotals.builder()
+                        .calories(item.getCalories())
+                        .proteinG(item.getProteinG())
+                        .fatG(item.getFatG())
+                        .carbsG(item.getCarbsG())
+                        .build())
+                .reduce(MacroTotals.zero(), MacroTotals::plus);
+
+        return MealResponse.builder()
+                .id(meal.getId())
+                .mealType(meal.getMealType())
+                .date(meal.getMealDate())
+                .eatenTime(meal.getEatenTime())
+                .note(meal.getNote())
+                .imageUrl(meal.getImageUrl())
+                .source(meal.getSource())
+                .totals(totals)
+                .items(items)
+                .build();
+    }
+
+    private MealItemResponse toItemResponse(MealItem item) {
+        return MealItemResponse.builder()
+                .id(item.getId())
+                .name(item.getName())
+                .quantity(item.getQuantity())
+                .unit(item.getUnit())
+                .calories(item.getCalories())
+                .proteinG(item.getProteinG())
+                .fatG(item.getFatG())
+                .carbsG(item.getCarbsG())
+                .build();
+    }
+
+    /** Slot trống: id null, eatenTime null, items [], totals toàn 0, source MANUAL (xem contract). */
+    private MealResponse emptySlot(LocalDate date, MealType type) {
+        return MealResponse.builder()
+                .id(null)
+                .mealType(type)
+                .date(date)
+                .eatenTime(null)
+                .note(null)
+                .imageUrl(null)
+                .source(MealSource.MANUAL)
+                .totals(MacroTotals.zero())
+                .items(List.of())
+                .build();
+    }
+}

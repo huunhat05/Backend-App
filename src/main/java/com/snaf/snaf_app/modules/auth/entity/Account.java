@@ -47,6 +47,11 @@ public class Account extends BaseEntity {
     @Column(name = "email_verified_at")
     private LocalDateTime emailVerifiedAt;
 
+    // Chỉ có giá trị với account đăng nhập qua Google (Sign in with Google).
+    // null → account đăng nhập bằng email/password thông thường.
+    @Column(name = "google_id")
+    private String googleId;
+
     // LAZY (default): các query account thường (verify OTP, resend, check tồn tại)
     // không cần roles. Path cần roles (login/refresh → sinh JWT) dùng
     // findWithRolesBy... (@EntityGraph) trong AccountRepository.

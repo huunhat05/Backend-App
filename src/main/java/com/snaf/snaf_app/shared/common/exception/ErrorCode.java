@@ -22,6 +22,9 @@ public enum ErrorCode {
     FORBIDDEN            ("forbidden",             HttpStatus.FORBIDDEN,     "Không có quyền"),
     TOKEN_INVALID        ("token_invalid",         HttpStatus.UNAUTHORIZED,  "Token không hợp lệ"),
     TOKEN_EXPIRED        ("token_expired",         HttpStatus.UNAUTHORIZED,  "Token hết hạn"),
+    GOOGLE_TOKEN_INVALID ("google_token_invalid",  HttpStatus.UNAUTHORIZED,  "Google ID token không hợp lệ"),
+    GOOGLE_ACCOUNT_CONFLICT("google_account_conflict", HttpStatus.CONFLICT, "Tài khoản Google này đã được liên kết với một email khác trong hệ thống"),
+    TOO_MANY_LOGIN_ATTEMPTS("too_many_login_attempts", HttpStatus.TOO_MANY_REQUESTS, "Bạn đã đăng nhập sai quá nhiều lần, vui lòng thử lại sau 15 phút"),
 
     // ── Account ─────────────────────────────────────────────────
     ACCOUNT_NOT_FOUND    ("account_not_found",     HttpStatus.NOT_FOUND, "Tài khoản không tồn tại"),
@@ -30,7 +33,12 @@ public enum ErrorCode {
     ACCOUNT_NOT_VERIFIED ("account_not_verified",  HttpStatus.FORBIDDEN, "Email chưa được xác thực"),
     ACCOUNT_ALREADY_VERIFIED("account_already_verified", HttpStatus.CONFLICT, "Email đã được xác thực"),
     OTP_INVALID          ("otp_invalid",           HttpStatus.BAD_REQUEST, "Mã OTP không đúng"),
-    OTP_EXPIRED          ("otp_expired",           HttpStatus.BAD_REQUEST, "Mã OTP đã hết hạn");
+    OTP_EXPIRED          ("otp_expired",           HttpStatus.BAD_REQUEST, "Mã OTP đã hết hạn"),
+
+    // ── Profile / Nutrition (B1, B2) ───────────────────────────────
+    INVALID_DATE         ("invalid_date",          HttpStatus.BAD_REQUEST, "Ngày không hợp lệ"),
+    MEAL_NOT_FOUND        ("meal_not_found",        HttpStatus.NOT_FOUND, "Không tìm thấy bữa ăn"),
+    MEAL_ITEM_NOT_FOUND   ("meal_item_not_found",   HttpStatus.NOT_FOUND, "Không tìm thấy món ăn");
 
 
     private final String code;

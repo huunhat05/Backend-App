@@ -27,6 +27,13 @@ public class RegisterRequest {
 
     @NotBlank(message = "Mật khẩu không được để trống")
     @Size(min = 8, max = 64, message = "Mật khẩu phải từ 8 đến 64 ký tự")
+    // Đồng bộ với ResetPasswordRequest.newPassword (B6) — trước đây register không có
+    // ràng buộc độ phức tạp nên user có thể đăng ký bằng mật khẩu yếu (vd "aaaaaaaa")
+    // nhưng lại không thể đặt lại về đúng giá trị đó qua reset-password.
+    @Pattern(
+            regexp = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).+$",
+            message = "Mật khẩu phải chứa ít nhất một chữ hoa, một chữ thường và một chữ số"
+    )
     private String password;
 
     @Size(max = 100, message = "Họ tên tối đa 100 ký tự")

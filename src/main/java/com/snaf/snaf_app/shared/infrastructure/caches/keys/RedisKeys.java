@@ -41,8 +41,28 @@ public class RedisKeys {
         return "rate:otp-verify:" + type.toLowerCase() + ":" + email.toLowerCase();
     }
 
-    public static final long TTL_REFRESH_TOKEN   = 14 * 24 * 3600L; // 14 ngày
-    public static final long TTL_OTP             = 5 * 60L;         // 5 phút
-    public static final long TTL_OTP_RATE_LIMIT  = 60 * 60L;        // 1 giờ
+//    Cooldown ngắn giữa 2 lần gửi OTP liên tiếp (chống spam email dồn dập trong vài giây,
+//    độc lập với giới hạn theo giờ ở otpRateLimitKey) — B4
+    public static String otpCooldownKey(String type, String email) {
+        return "cooldown:otp:" + type.toLowerCase() + ":" + email.toLowerCase();
+    }
+
+//    Đếm số lần login sai liên tiếp theo email (chống brute-force / credential-stuffing) — B5.
+//    Tính cả email không tồn tại (không phân biệt để tránh lộ email nào đã đăng ký).
+    public static String loginAttemptKey(String email) {
+        return "rate:login-attempt:" + email.toLowerCase();
+    }
+
+//    Set các familyId refresh-token đang sống của 1 account — dùng để revoke TOÀN BỘ session
+//    của account đó (reset-password, B2/B3) mà không cần biết từng raw token.
+    public static String refreshTokenAccountKey(String accountId) {
+        return "refreshToken:account:" + accountId;
+    }
+
+    public static final long TTL_REFRESH_TOKEN         = 14 * 24 * 3600L; // 14 ngày
+    public static final long TTL_OTP                   = 5 * 60L;         // 5 phút
+    public static final long TTL_OTP_RATE_LIMIT         = 60 * 60L;       // 1 giờ
+    public static final long TTL_OTP_RESEND_COOLDOWN   = 60L;             // 60 giây giữa 2 lần gửi OTP
+    public static final long TTL_LOGIN_ATTEMPT_WINDOW  = 15 * 60L;        // 15 phút
 
 }

@@ -1,6 +1,7 @@
 package com.snaf.snaf_app.modules.auth.controller;
 
 import com.snaf.snaf_app.modules.auth.dto.request.ForgotPasswordRequest;
+import com.snaf.snaf_app.modules.auth.dto.request.GoogleLoginRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.LoginRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.RefreshTokenRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.RegisterRequest;
@@ -97,6 +98,19 @@ public class AuthController {
     @PostMapping("/login")
     public ResponseEntity<ApiResponse<TokenResponse>> login(@Valid @RequestBody LoginRequest request) {
         TokenResponse tokens = authService.login(request);
+
+        ApiResponse<TokenResponse> response = ApiResponse.<TokenResponse>builder()
+                .message("Đăng nhập thành công.")
+                .result(tokens)
+                .timestamp(LocalDateTime.now())
+                .build();
+
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/google")
+    public ResponseEntity<ApiResponse<TokenResponse>> loginWithGoogle(@Valid @RequestBody GoogleLoginRequest request) {
+        TokenResponse tokens = authService.loginWithGoogle(request);
 
         ApiResponse<TokenResponse> response = ApiResponse.<TokenResponse>builder()
                 .message("Đăng nhập thành công.")

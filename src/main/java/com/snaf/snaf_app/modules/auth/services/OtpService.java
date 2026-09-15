@@ -16,4 +16,12 @@ public interface OtpService {
      * buộc phải yêu cầu mã mới.
      */
     void verifyOtp(String type, String email, String otp);
+
+    /**
+     * Vô hiệu hóa OTP đang chờ (nếu có) + reset bộ đếm nhập sai, KHÔNG cần biết mã đúng.
+     * Dùng khi email được xác thực qua đường khác (vd Google) trong lúc còn OTP "register"
+     * đang chờ verify — OTP cũ (attacker/victim đều có thể đã thấy) không còn ý nghĩa nữa.
+     * Idempotent — không có OTP nào đang chờ cũng không lỗi.
+     */
+    void invalidate(String type, String email);
 }

@@ -1,6 +1,7 @@
 package com.snaf.snaf_app.modules.auth.services;
 
 import com.snaf.snaf_app.modules.auth.dto.request.ForgotPasswordRequest;
+import com.snaf.snaf_app.modules.auth.dto.request.GoogleLoginRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.LoginRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.RefreshTokenRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.RegisterRequest;
@@ -39,6 +40,15 @@ public interface AuthService {
      * trả về cặp access token (JWT) + refresh token (lưu Redis).
      */
     TokenResponse login(LoginRequest request);
+
+    /**
+     * Đăng nhập / đăng ký bằng Google (Sign in with Google):
+     * verify idToken với Google, sau đó liên kết theo email
+     * (đã tồn tại → đăng nhập, coi như đã verify email; chưa có → tạo account mới
+     * ACTIVE, role USER, mật khẩu ngẫu nhiên không dùng được để login thường).
+     * Trả về cùng loại token như login thường.
+     */
+    TokenResponse loginWithGoogle(GoogleLoginRequest request);
 
     /**
      * Cấp lại cặp token mới từ refresh token (rotation + reuse detection:

@@ -31,6 +31,7 @@ public class SecurityConfig {
             "/api/v1/auth/forgot-password",
             "/api/v1/auth/reset-password",
             "/api/v1/auth/login",
+            "/api/v1/auth/google",
             "/api/v1/auth/refresh",
             "/api/v1/auth/logout",
             // Cấu hình cập nhật app, thông báo, và status gộp — client gọi khi khởi động, không cần đăng nhập

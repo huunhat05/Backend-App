@@ -15,6 +15,8 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -81,9 +83,26 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
             String[] parts = value.split(VALUE_SEPARATOR);
             if (parts.length == 2) {
                 revokeFamily(parts[1]); // logout = kết thúc cả phiên đăng nhập
+                removeFamilyFromAccountIndex(parts[0], parts[1]);
             }
         }
         redis.delete(RedisKeys.refreshTokenKey(hash));
+    }
+
+    /**
+     * Thu hồi toàn bộ family (mọi thiết bị) đang sống của 1 account — dùng khi reset-password
+     * (B2/B3). Xem giới hạn "token phát hành trước khi tính năng này tồn tại" ở javadoc interface.
+     */
+    @Override
+    public void revokeAllForAccount(UUID accountId) {
+        String indexKey = RedisKeys.refreshTokenAccountKey(accountId.toString());
+        Set<String> familyIds = redis.getSet(indexKey);
+        if (familyIds != null) {
+            for (String familyId : familyIds) {
+                revokeFamily(familyId); // idempotent — family đã chết trước đó (vd đã logout) vẫn an toàn
+            }
+        }
+        redis.delete(indexKey);
     }
 
     /** Sinh token mới trong family: lưu hash → "accountId:familyId", cập nhật token sống của family. */
@@ -96,8 +115,41 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         // Chỉ lưu hash: lỡ Redis bị dump cũng không lộ token dùng được
         redis.set(RedisKeys.refreshTokenKey(hash), accountId + VALUE_SEPARATOR + familyId, RedisKeys.TTL_REFRESH_TOKEN);
         redis.set(RedisKeys.refreshTokenFamilyKey(familyId), hash, RedisKeys.TTL_REFRESH_TOKEN);
+        addFamilyToAccountIndex(accountId, familyId);
 
         return rawToken;
+    }
+
+    /**
+     * Ghi familyId vào chỉ mục {@code refreshToken:account:<accountId>} (dùng cho
+     * revokeAllForAccount) — gọi ở CẢ issue() lẫn rotate() (cùng đi qua issueInFamily), TTL của
+     * chỉ mục luôn được làm mới = TTL_REFRESH_TOKEN mỗi lần gọi. Không dùng thao tác set-cộng-dồn
+     * nguyên tử của Redis thật (RedisSupported chỉ có setSet ghi đè toàn bộ) nên đọc-sửa-ghi lại —
+     * chấp nhận được vì đây không phải đường găng bảo mật (chỉ ảnh hưởng tới việc revoke-all sau
+     * này thấy family hay không, không ảnh hưởng gì tới rotate/reuse-detection).
+     */
+    private void addFamilyToAccountIndex(String accountId, String familyId) {
+        String indexKey = RedisKeys.refreshTokenAccountKey(accountId);
+        Set<String> current = redis.getSet(indexKey);
+        Set<String> updated = current != null ? new LinkedHashSet<>(current) : new LinkedHashSet<>();
+        updated.add(familyId);
+        redis.setSet(indexKey, updated, RedisKeys.TTL_REFRESH_TOKEN);
+    }
+
+    /** Gỡ familyId khỏi chỉ mục account khi family đó bị revoke qua đường 1-token (logout). */
+    private void removeFamilyFromAccountIndex(String accountId, String familyId) {
+        String indexKey = RedisKeys.refreshTokenAccountKey(accountId);
+        Set<String> current = redis.getSet(indexKey);
+        if (current == null || !current.contains(familyId)) {
+            return;
+        }
+        Set<String> updated = new LinkedHashSet<>(current);
+        updated.remove(familyId);
+        if (updated.isEmpty()) {
+            redis.delete(indexKey);
+        } else {
+            redis.setSet(indexKey, updated, RedisKeys.TTL_REFRESH_TOKEN);
+        }
     }
 
     /**

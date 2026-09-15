@@ -8,9 +8,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.time.LocalDateTime;
@@ -128,6 +130,41 @@ public ResponseEntity<ApiResponse<Void>> handleAuthenticationCredentialsNotFound
 
         return ResponseEntity.status(ErrorCode.UNAUTHENTICATED.getStatus()).body(response);
 }
+
+
+//    8. Sai HTTP method (vd GET vào endpoint chỉ nhận POST) — không có handler thì rớt xuống
+//    catch-all Exception handler bên dưới thành 500, dù ErrorCode.METHOD_NOT_ALLOWED đã có sẵn.
+    @ExceptionHandler(value = HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleHttpRequestMethodNotSupportedException(
+            HttpRequestMethodNotSupportedException ex, HttpServletRequest request) {
+        ApiResponse<Void> response = ApiResponse.<Void>builder()
+                .code(ErrorCode.METHOD_NOT_ALLOWED.getCode())
+                .message(ErrorCode.METHOD_NOT_ALLOWED.getMessage())
+                .timestamp(LocalDateTime.now())
+                .path(request.getRequestURI())
+                .build();
+
+        return ResponseEntity.status(ErrorCode.METHOD_NOT_ALLOWED.getStatus()).body(response);
+    }
+
+
+//    9. Sai kiểu path variable/query param mà Spring tự convert (vd @PathVariable UUID nhận
+//    chuỗi không phải UUID) — mặc định rớt xuống catch-all Exception thành 500. Các param
+//    `date` (B1/B2) không dùng cơ chế này (nhận String rồi tự parse → ApiException(INVALID_DATE)
+//    trong service để trả đúng mã lỗi invalid_date), handler này chỉ là lưới an toàn chung cho
+//    các param khác (vd mealId/itemId sai định dạng UUID) → 400 thay vì 500.
+    @ExceptionHandler(value = MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMethodArgumentTypeMismatchException(
+            MethodArgumentTypeMismatchException ex, HttpServletRequest request) {
+        ApiResponse<Void> response = ApiResponse.<Void>builder()
+                .code(ErrorCode.VALIDATION_ERROR.getCode())
+                .message(ErrorCode.VALIDATION_ERROR.getMessage())
+                .timestamp(LocalDateTime.now())
+                .path(request.getRequestURI())
+                .build();
+
+        return ResponseEntity.status(ErrorCode.VALIDATION_ERROR.getStatus()).body(response);
+    }
 
 
 //    Bắt các lỗi nội bộ hệ thống

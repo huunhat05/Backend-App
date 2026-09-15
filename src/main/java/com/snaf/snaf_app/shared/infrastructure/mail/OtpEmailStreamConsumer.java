@@ -56,10 +56,18 @@ public class OtpEmailStreamConsumer implements StreamListener<String, MapRecord<
         Map<String, String> value = record.getValue();
         String email = value.get(MailQueue.FIELD_EMAIL);
         try {
-            mailService.sendOtpEmail(
-                    email,
-                    value.get(MailQueue.FIELD_OTP),
-                    Long.parseLong(value.get(MailQueue.FIELD_TTL)));
+            long ttlMinutes = Long.parseLong(value.get(MailQueue.FIELD_TTL));
+
+            // Record id = "<epochMillis>-<seq>". Quá TTL của OTP thì mã trong mail đã chết
+            // → gửi lại chỉ làm user nhập mã hỏng, ack bỏ luôn.
+            long enqueuedAt = record.getId().getTimestamp();
+            if (System.currentTimeMillis() - enqueuedAt > ttlMinutes * 60_000L) {
+                redisTemplate.opsForStream().acknowledge(streamKey, group, record.getId());
+                log.warn("Bỏ OTP email id={} tới {}: đã quá hạn OTP, không gửi lại", record.getId(), email);
+                return true;
+            }
+
+            mailService.sendOtpEmail(email, value.get(MailQueue.FIELD_OTP), ttlMinutes);
             redisTemplate.opsForStream().acknowledge(streamKey, group, record.getId());
             return true;
         } catch (Exception e) {

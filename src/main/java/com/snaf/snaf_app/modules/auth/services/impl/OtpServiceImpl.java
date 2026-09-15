@@ -28,24 +28,52 @@ public class OtpServiceImpl implements OtpService {
     @Value("${app.otp.max-verify-attempts:5}")
     private long maxVerifyAttempts;
 
+    // B4: cooldown ngắn giữa 2 lần gửi OTP liên tiếp (email/register/resend-otp/forgot-password
+    // đều dùng chung generateOtp), độc lập với giới hạn theo giờ ở trên — chặn 5 email dồn dập
+    // trong vài giây mà vẫn chưa chạm giới hạn theo giờ.
+    @Value("${app.otp.resend-cooldown-seconds:60}")
+    private long resendCooldownSeconds;
+
     @Override
     public String generateOtp(String type, String email) {
+        String cooldownKey = RedisKeys.otpCooldownKey(type, email);
+
+        // 0. Cooldown: chặn gọi lại ngay lập tức (kể cả khi OTP cũ vẫn còn sống — mỗi lần gọi
+        //    generateOtp() đều khiến caller gửi 1 email mới, nên phải áp dụng cho MỌI lần gọi,
+        //    không riêng gì lúc sinh mã mới). Kiểm tra trước rate-limit theo giờ để lần gọi bị
+        //    chặn bởi cooldown không "tốn" một suất trong hạn mức theo giờ.
+        if (redis.exists(cooldownKey)) {
+            throw new ApiException(ErrorCode.TOO_MANY_REQUESTS, "Vui lòng đợi trước khi yêu cầu gửi lại OTP");
+        }
+
         // 1. Rate limit: tối đa N lần gửi / giờ / email
         long sendCount = redis.increment(RedisKeys.otpRateLimitKey(email), RedisKeys.TTL_OTP_RATE_LIMIT);
         if (sendCount > maxSendsPerHour) {
             throw new ApiException(ErrorCode.TOO_MANY_REQUESTS, "Bạn đã yêu cầu OTP quá nhiều lần, thử lại sau 1 giờ");
         }
 
-        // 2. Sinh OTP ngẫu nhiên (SecureRandom, đủ otpLength chữ số)
+        String key = RedisKeys.otpCodeKey(type, email);
+
+        // 2. OTP cũ còn sống → gửi lại ĐÚNG mã đó, chỉ gia hạn TTL.
+        //    Tránh mail cũ đến trễ / bị reclaimer gửi lại chứa mã đã bị thay → user nhập "đúng" vẫn báo sai.
+        //    Không reset bộ đếm nhập sai (cùng mã = cùng lượt thử, tránh brute-force qua resend).
+        String existing = redis.get(key);
+        if (existing != null) {
+            redis.extendTtl(key, RedisKeys.TTL_OTP);
+            redis.set(cooldownKey, "1", resendCooldownSeconds);
+            return existing;
+        }
+
+        // 3. Sinh OTP ngẫu nhiên (SecureRandom, đủ otpLength chữ số)
         StringBuilder otp = new StringBuilder(otpLength);
         for (int i = 0; i < otpLength; i++) {
             otp.append(RANDOM.nextInt(10));
         }
 
-        // 3. Lưu Redis với TTL — OTP mới ghi đè OTP cũ cùng type,
-        //    đồng thời reset bộ đếm nhập sai (OTP mới = số lần thử mới)
-        redis.set(RedisKeys.otpCodeKey(type, email), otp.toString(), RedisKeys.TTL_OTP);
+        // 4. Lưu Redis với TTL, reset bộ đếm nhập sai (OTP mới = số lần thử mới)
+        redis.set(key, otp.toString(), RedisKeys.TTL_OTP);
         redis.delete(RedisKeys.otpVerifyAttemptKey(type, email));
+        redis.set(cooldownKey, "1", resendCooldownSeconds);
 
         return otp.toString();
     }
@@ -78,5 +106,11 @@ public class OtpServiceImpl implements OtpService {
         // 3. Đúng → OTP dùng 1 lần, xóa cả mã lẫn bộ đếm
         redis.delete(key);
         redis.delete(attemptKey);
+    }
+
+    @Override
+    public void invalidate(String type, String email) {
+        redis.delete(RedisKeys.otpCodeKey(type, email));
+        redis.delete(RedisKeys.otpVerifyAttemptKey(type, email));
     }
 }

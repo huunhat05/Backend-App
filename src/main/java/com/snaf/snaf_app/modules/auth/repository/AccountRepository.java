@@ -33,4 +33,12 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
     /** Như {@link #findWithRolesByEmail} nhưng theo id — dùng cho path refresh token. */
     @EntityGraph(attributePaths = "roles")
     Optional<Account> findWithRolesById(UUID id);
+
+    /**
+     * Tìm account đã liên kết với 1 google_id cụ thể — dùng để chặn tạo account mới
+     * trùng google_id (vi phạm unique index uq_accounts_google_id) khi Google account
+     * đó đã được liên kết với 1 email KHÁC trong hệ thống (vd user đổi email chính
+     * trên Google). Không cần EntityGraph roles vì chỉ dùng để check tồn tại.
+     */
+    Optional<Account> findByGoogleId(String googleId);
 }

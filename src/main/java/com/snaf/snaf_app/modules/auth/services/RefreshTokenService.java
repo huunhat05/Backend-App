@@ -30,4 +30,18 @@ public interface RefreshTokenService {
      * Idempotent — token không tồn tại cũng không lỗi.
      */
     void revoke(String rawToken);
+
+    /**
+     * Thu hồi TOÀN BỘ refresh-token family (mọi thiết bị/phiên đăng nhập) đang sống của 1
+     * account — dùng khi reset-password (B2/B3): mật khẩu bị lộ/đổi thì mọi session cũ phải
+     * chết theo, không chỉ riêng session hiện tại. Dựa trên chỉ mục
+     * {@code refreshToken:account:<accountId>} (tập hợp familyId), được cập nhật mỗi khi
+     * issue/rotate/revoke — token đã phát hành TRƯỚC KHI tính năng này triển khai sẽ KHÔNG có
+     * trong chỉ mục (do chưa từng được ghi vào đó lúc issue), nên revokeAllForAccount sẽ không
+     * thấy và không revoke được — chấp nhận được vì access token chỉ sống tối đa 5 phút và các
+     * refresh token đó vẫn tự hết hạn sau 14 ngày như bình thường; chỉ ảnh hưởng 1 lần duy nhất
+     * lúc mới deploy tính năng, không phải lỗ hổng vĩnh viễn.
+     * Idempotent — không có session nào cũng không lỗi.
+     */
+    void revokeAllForAccount(UUID accountId);
 }

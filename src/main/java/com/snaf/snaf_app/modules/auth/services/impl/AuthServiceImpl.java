@@ -1,6 +1,7 @@
 package com.snaf.snaf_app.modules.auth.services.impl;
 
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
+import com.snaf.snaf_app.modules.auth.dto.request.ChangePasswordRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.ForgotPasswordRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.GoogleLoginRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.LoginRequest;
@@ -460,6 +461,27 @@ public class AuthServiceImpl implements AuthService {
         refreshTokenService.revokeAllForAccount(account.getId());
 
         log.info("Đặt lại mật khẩu thành công, đã thu hồi mọi phiên đăng nhập cũ: {}", email);
+    }
+
+    /**
+     * Đổi mật khẩu khi đã đăng nhập — xem javadoc AuthService.changePassword().
+     */
+    @Override
+    @Transactional
+    public void changePassword(UUID accountId, ChangePasswordRequest request) {
+        Account account = accountRepository.findById(accountId)
+                .orElseThrow(() -> new ApiException(ErrorCode.ACCOUNT_NOT_FOUND));
+
+        if (!passwordEncoder.matches(request.getCurrentPassword(), account.getPasswordHash())) {
+            throw new ApiException(ErrorCode.CURRENT_PASSWORD_INCORRECT);
+        }
+
+        account.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
+        accountRepository.save(account);
+
+        refreshTokenService.revokeAllForAccount(account.getId());
+
+        log.info("Đổi mật khẩu thành công, đã thu hồi mọi phiên đăng nhập cũ: {}", account.getEmail());
     }
 
     /**

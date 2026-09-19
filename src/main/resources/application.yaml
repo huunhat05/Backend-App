@@ -41,6 +41,12 @@ spring:
     locations: classpath:db/migration
     baseline-on-migrate: true
 
+  # Upload ảnh món ăn (POST /meals/analyze) — trần khớp app.gemini.max-image-bytes.
+  servlet:
+    multipart:
+      max-file-size: 8MB
+      max-request-size: 9MB
+
 app:
   otp:
     length: 6
@@ -78,6 +84,39 @@ app:
   # PHẢI set qua .env (GOOGLE_CLIENT_ID); để trống thì /api/v1/auth/google báo lỗi khi gọi.
   google:
     client-id: ${GOOGLE_CLIENT_ID:}
+
+  # Phân tích ảnh món ăn bằng Gemini trên Vertex AI (Google Cloud).
+  # Credential: service account JSON qua biến GOOGLE_APPLICATION_CREDENTIALS (SDK tự đọc, ADC).
+  # project-id để trống → endpoint /meals/analyze báo ai_not_configured (app vẫn khởi động bình thường).
+  gemini:
+    project-id: ${GCP_PROJECT_ID:}
+    location: ${GCP_LOCATION:global}          # gemini-3.x chỉ có ở endpoint global
+    model: ${GEMINI_MODEL:gemini-3.8-flash}
+    max-image-bytes: 8388608   # 8MB
+    timeout-ms: 45000
+    daily-limit: ${AI_DAILY_LIMIT:30}                  # số lần /meals/analyze tối đa/account/ngày (VN timezone)
+    thinking-level: ${GEMINI_THINKING_LEVEL:LOW}       # LOW để phản hồi nhanh (MINIMAL/LOW/MEDIUM/HIGH)
+
+    # Giá Gemini (USD / 1 triệu token) dùng để tính cost_usd snapshot cho ai_usage_logs.
+    # Giá gemini-3.8-flash: ưu đãi ra mắt $0.75 in / $3.75 out / $0.07 cached, áp dụng tới
+    # 31/12/2026. Từ 01/01/2027 dự kiến $1.50 / $7.50 → đổi GEMINI_PRICE_* trong .env rồi deploy.
+    # Thinking token tính giá như output token (billing gộp chung "output").
+    pricing:
+      input-per-million: ${GEMINI_PRICE_INPUT:0.75}
+      cached-input-per-million: ${GEMINI_PRICE_CACHED_INPUT:0.07}
+      output-per-million: ${GEMINI_PRICE_OUTPUT:3.75}
+      usd-to-vnd: ${USD_TO_VND:26000}
+
+  # Lưu ảnh món ăn (/meals/analyze, /meals) trên Cloudflare R2 (S3-compatible).
+  # Để trống bất kỳ giá trị nào bên dưới → tính năng lưu ảnh tự tắt (app vẫn chạy bình thường,
+  # imageKey/imageUrl luôn null). Object tạm (prefix "tmp/") dọn qua lifecycle rule trên bucket.
+  storage:
+    r2:
+      account-id: ${R2_ACCOUNT_ID:}
+      access-key-id: ${R2_ACCESS_KEY_ID:}
+      secret-access-key: ${R2_SECRET_ACCESS_KEY:}
+      bucket: ${R2_BUCKET:}
+      presign-ttl-minutes: 60
 
   # Hàng đợi gửi mail OTP qua Redis Stream (nằm trên Redis persistent)
   mail-queue:

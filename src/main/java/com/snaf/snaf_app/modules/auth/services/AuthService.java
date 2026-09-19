@@ -1,5 +1,6 @@
 package com.snaf.snaf_app.modules.auth.services;
 
+import com.snaf.snaf_app.modules.auth.dto.request.ChangePasswordRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.ForgotPasswordRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.GoogleLoginRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.LoginRequest;
@@ -78,6 +79,21 @@ public interface AuthService {
      * cập nhật mật khẩu mới (BCrypt) cho account ACTIVE.
      */
     void resetPassword(ResetPasswordRequest request);
+
+    /**
+     * Đổi mật khẩu khi ĐÃ đăng nhập (khác resetPassword — không cần OTP, xác minh
+     * bằng mật khẩu hiện tại thay vì OTP email):
+     * 1. Verify mật khẩu hiện tại khớp với password_hash đang lưu — sai thì
+     *    CURRENT_PASSWORD_INCORRECT (không lộ thêm thông tin gì khác).
+     * 2. Mã hóa BCrypt mật khẩu mới và lưu.
+     * 3. Thu hồi TOÀN BỘ refresh-token session hiện có (mọi thiết bị, kể cả phiên
+     *    hiện tại) — giống resetPassword: đổi mật khẩu là sự kiện nhạy cảm nên
+     *    buộc đăng nhập lại ở mọi nơi. Access token KHÔNG bị blacklist ở đây
+     *    (cùng lý do đã ghi trong resetPassword — TTL ngắn, chấp nhận được).
+     *
+     * @param accountId UUID của account lấy từ JWT principal
+     */
+    void changePassword(UUID accountId, ChangePasswordRequest request);
 
     /**
      * Lấy thông tin profile của account đang đăng nhập.

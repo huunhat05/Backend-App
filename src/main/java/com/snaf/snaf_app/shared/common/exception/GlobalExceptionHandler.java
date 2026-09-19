@@ -13,6 +13,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.time.LocalDateTime;
@@ -164,6 +165,23 @@ public ResponseEntity<ApiResponse<Void>> handleAuthenticationCredentialsNotFound
                 .build();
 
         return ResponseEntity.status(ErrorCode.VALIDATION_ERROR.getStatus()).body(response);
+    }
+
+
+//    9b. Ảnh upload (multipart) vượt trần kích thước (spring.servlet.multipart.max-file-size/
+//    max-request-size) — Spring ném lỗi này TRƯỚC khi vào controller nên không bắt được bằng
+//    ApiException; map về cùng ErrorCode với ảnh không hợp lệ (contract /meals/analyze).
+    @ExceptionHandler(value = MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMaxUploadSizeExceededException(
+            MaxUploadSizeExceededException ex, HttpServletRequest request) {
+        ApiResponse<Void> response = ApiResponse.<Void>builder()
+                .code(ErrorCode.INVALID_IMAGE.getCode())
+                .message(ErrorCode.INVALID_IMAGE.getMessage())
+                .timestamp(LocalDateTime.now())
+                .path(request.getRequestURI())
+                .build();
+
+        return ResponseEntity.status(ErrorCode.INVALID_IMAGE.getStatus()).body(response);
     }
 
 

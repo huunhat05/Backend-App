@@ -1,5 +1,6 @@
 package com.snaf.snaf_app.modules.auth.controller;
 
+import com.snaf.snaf_app.modules.auth.dto.request.ChangePasswordRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.ForgotPasswordRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.GoogleLoginRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.LoginRequest;
@@ -89,6 +90,20 @@ public class AuthController {
 
         ApiResponse<Void> response = ApiResponse.<Void>builder()
                 .message("Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.")
+                .timestamp(LocalDateTime.now())
+                .build();
+
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/change-password")
+    public ResponseEntity<ApiResponse<Void>> changePassword(
+            @AuthenticationPrincipal UUID accountId,
+            @Valid @RequestBody ChangePasswordRequest request) {
+        authService.changePassword(accountId, request);
+
+        ApiResponse<Void> response = ApiResponse.<Void>builder()
+                .message("Đổi mật khẩu thành công. Vui lòng đăng nhập lại.")
                 .timestamp(LocalDateTime.now())
                 .build();
 

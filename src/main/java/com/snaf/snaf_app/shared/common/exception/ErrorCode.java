@@ -34,11 +34,18 @@ public enum ErrorCode {
     ACCOUNT_ALREADY_VERIFIED("account_already_verified", HttpStatus.CONFLICT, "Email đã được xác thực"),
     OTP_INVALID          ("otp_invalid",           HttpStatus.BAD_REQUEST, "Mã OTP không đúng"),
     OTP_EXPIRED          ("otp_expired",           HttpStatus.BAD_REQUEST, "Mã OTP đã hết hạn"),
+    CURRENT_PASSWORD_INCORRECT("current_password_incorrect", HttpStatus.BAD_REQUEST, "Mật khẩu hiện tại không đúng"),
 
     // ── Profile / Nutrition (B1, B2) ───────────────────────────────
     INVALID_DATE         ("invalid_date",          HttpStatus.BAD_REQUEST, "Ngày không hợp lệ"),
     MEAL_NOT_FOUND        ("meal_not_found",        HttpStatus.NOT_FOUND, "Không tìm thấy bữa ăn"),
-    MEAL_ITEM_NOT_FOUND   ("meal_item_not_found",   HttpStatus.NOT_FOUND, "Không tìm thấy món ăn");
+    MEAL_ITEM_NOT_FOUND   ("meal_item_not_found",   HttpStatus.NOT_FOUND, "Không tìm thấy món ăn"),
+
+    // ── AI phân tích ảnh món ăn ────────────────────────────────────
+    INVALID_IMAGE         ("invalid_image",         HttpStatus.BAD_REQUEST,          "Ảnh không hợp lệ (chỉ nhận JPEG/PNG/WEBP, tối đa 8MB)"),
+    AI_NOT_CONFIGURED     ("ai_not_configured",     HttpStatus.SERVICE_UNAVAILABLE,  "Tính năng phân tích ảnh chưa được cấu hình"),
+    AI_ANALYSIS_FAILED    ("ai_analysis_failed",    HttpStatus.BAD_GATEWAY,          "Không phân tích được ảnh, vui lòng thử lại"),
+    AI_DAILY_LIMIT_EXCEEDED("ai_daily_limit_exceeded", HttpStatus.TOO_MANY_REQUESTS, "Bạn đã dùng hết lượt phân tích ảnh hôm nay");
 
 
     private final String code;

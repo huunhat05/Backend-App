@@ -1,5 +1,6 @@
 package com.snaf.snaf_app.modules.nutrition.dto.request;
 
+import com.snaf.snaf_app.modules.nutrition.enums.MealSource;
 import com.snaf.snaf_app.modules.nutrition.enums.MealType;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
@@ -42,4 +43,14 @@ public class AddMealItemsRequest {
     @Size(max = 20, message = "Tối đa 20 món ăn")
     @Valid
     private List<MealItemRequest> items;
+
+    /** Nguồn tạo bữa ăn — null → mặc định MANUAL (xem MealServiceImpl). */
+    private MealSource source;
+
+    /**
+     * Key ảnh tạm trả về từ POST /meals/analyze (field imageKey) — PHẢI có dạng
+     * tmp/{accountId}/... (kiểm tra ở service), sẽ được "chốt" (promote) vào meal.
+     */
+    @Size(max = 255, message = "imageKey không hợp lệ")
+    private String imageKey;
 }

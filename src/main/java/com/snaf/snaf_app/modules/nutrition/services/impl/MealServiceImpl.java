@@ -2,6 +2,7 @@ package com.snaf.snaf_app.modules.nutrition.services.impl;
 
 import tools.jackson.databind.JsonNode;
 import com.snaf.snaf_app.modules.nutrition.dto.request.AddMealItemsRequest;
+import com.snaf.snaf_app.shared.common.util.DateUtils;
 import com.snaf.snaf_app.modules.nutrition.dto.request.MealItemRequest;
 import com.snaf.snaf_app.modules.nutrition.dto.response.MealItemResponse;
 import com.snaf.snaf_app.modules.nutrition.dto.response.MealResponse;
@@ -20,11 +21,13 @@ import com.snaf.snaf_app.shared.common.dto.TargetsResponse;
 import com.snaf.snaf_app.shared.common.exception.ApiException;
 import com.snaf.snaf_app.shared.common.exception.ErrorCode;
 import com.snaf.snaf_app.shared.common.util.DateUtils;
+import com.snaf.snaf_app.shared.infrastructure.storage.ImageStorageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -49,6 +52,7 @@ public class MealServiceImpl implements MealService {
     private final MealRepository mealRepository;
     private final WeightLogRepository weightLogRepository;
     private final ProfileService profileService;
+    private final ImageStorageService imageStorageService;
 
     @Override
     @Transactional(readOnly = true)
@@ -89,13 +93,25 @@ public class MealServiceImpl implements MealService {
         LocalDate date = request.getDate();
         DateUtils.validateRange(date);
         MealType mealType = request.getMealType();
+        validateImageKeyOwnership(accountId, request.getImageKey());
 
         Meal meal = mealRepository.findByAccountIdAndMealDateAndMealType(accountId, date, mealType).orElse(null);
         if (meal == null) {
             meal = createMeal(accountId, date, mealType, request);
-        } else if (request.getEatenTime() != null) {
-            // Meal đã có mà request gửi eatenTime → ghi đè (note KHÔNG ghi đè ở đây, sửa qua PATCH).
-            meal.setEatenTime(request.getEatenTime());
+        } else {
+            if (request.getEatenTime() != null) {
+                // Meal đã có mà request gửi eatenTime → ghi đè (note KHÔNG ghi đè ở đây, sửa qua PATCH).
+                meal.setEatenTime(request.getEatenTime());
+            }
+            if (request.getSource() == MealSource.AI) {
+                meal.setSource(MealSource.AI);
+            }
+            if (meal.getImageUrl() == null && StringUtils.hasText(request.getImageKey())) {
+                // Meal đã có nhưng chưa có ảnh → cho phép gắn ảnh lần này; nếu đã có ảnh rồi thì
+                // bỏ qua imageKey mới (ảnh đầu tiên thắng, không cho ghi đè qua endpoint này).
+                String promoted = imageStorageService.promoteToMeal(accountId, request.getImageKey());
+                meal.setImageUrl(promoted);
+            }
         }
 
         int nextPosition = meal.getItems().stream()
@@ -129,14 +145,35 @@ public class MealServiceImpl implements MealService {
      * DataIntegrityViolationException rồi load lại meal (của request thắng cuộc) thay vì lỗi 500
      * — xem contract "Chống race tạo trùng meal".
      */
+    /**
+     * imageKey (nếu có) PHẢI thuộc chính account đang gọi (tiền tố tmp/{accountId}/) — chặn
+     * account A dùng key ảnh tạm của account B để "chiếm" ảnh của người khác.
+     */
+    private void validateImageKeyOwnership(UUID accountId, String imageKey) {
+        if (StringUtils.hasText(imageKey) && !imageKey.startsWith("tmp/" + accountId + "/")) {
+            throw new ApiException(ErrorCode.INVALID_IMAGE);
+        }
+    }
+
     private Meal createMeal(UUID accountId, LocalDate date, MealType mealType, AddMealItemsRequest request) {
+        MealSource source = request.getSource() != null ? request.getSource() : MealSource.MANUAL;
+        String imageUrl = null;
+        if (StringUtils.hasText(request.getImageKey())) {
+            imageUrl = imageStorageService.promoteToMeal(accountId, request.getImageKey());
+        }
+        // Không gửi eatenTime mà bữa là hôm nay → lấy giờ hiện tại (VN). Ngày khác thì để trống.
+        LocalTime eatenTime = request.getEatenTime();
+        if (eatenTime == null && date.equals(LocalDate.now(DateUtils.VN_ZONE))) {
+            eatenTime = LocalTime.now(DateUtils.VN_ZONE).withSecond(0).withNano(0);
+        }
         Meal created = Meal.builder()
                 .accountId(accountId)
                 .mealDate(date)
                 .mealType(mealType)
-                .eatenTime(request.getEatenTime())
+                .eatenTime(eatenTime)
                 .note(request.getNote())
-                .source(MealSource.MANUAL)
+                .source(source)
+                .imageUrl(imageUrl)
                 .build();
         try {
             return mealRepository.saveAndFlush(created);
@@ -220,6 +257,9 @@ public class MealServiceImpl implements MealService {
             LocalDate date = meal.getMealDate();
             MealType type = meal.getMealType();
             mealRepository.delete(meal);
+            if (StringUtils.hasText(meal.getImageUrl())) {
+                imageStorageService.delete(meal.getImageUrl());
+            }
             log.info("Xóa món cuối cùng → xóa luôn meal accountId={}, mealId={}", accountId, mealId);
             return emptySlot(date, type);
         }
@@ -234,6 +274,9 @@ public class MealServiceImpl implements MealService {
         Meal meal = mealRepository.findByIdAndAccountId(mealId, accountId)
                 .orElseThrow(() -> new ApiException(ErrorCode.MEAL_NOT_FOUND));
         mealRepository.delete(meal);
+        if (StringUtils.hasText(meal.getImageUrl())) {
+            imageStorageService.delete(meal.getImageUrl());
+        }
         log.info("Xóa meal accountId={}, mealId={}", accountId, mealId);
     }
 
@@ -265,11 +308,26 @@ public class MealServiceImpl implements MealService {
                 .date(meal.getMealDate())
                 .eatenTime(meal.getEatenTime())
                 .note(meal.getNote())
-                .imageUrl(meal.getImageUrl())
+                .imageUrl(resolveImageUrl(meal.getImageUrl()))
                 .source(meal.getSource())
                 .totals(totals)
                 .items(items)
                 .build();
+    }
+
+    /**
+     * `meals.image_url` lưu OBJECT KEY (không phải URL) — trả về client dạng URL GET có chữ ký,
+     * hết hạn theo app.storage.r2.presign-ttl-minutes. Giá trị cũ (nếu có) đã là http(s) URL đầy
+     * đủ thì giữ nguyên, không presign lại.
+     */
+    private String resolveImageUrl(String stored) {
+        if (stored == null || stored.isBlank()) {
+            return null;
+        }
+        if (stored.startsWith("http://") || stored.startsWith("https://")) {
+            return stored;
+        }
+        return imageStorageService.presignGet(stored);
     }
 
     private MealItemResponse toItemResponse(MealItem item) {

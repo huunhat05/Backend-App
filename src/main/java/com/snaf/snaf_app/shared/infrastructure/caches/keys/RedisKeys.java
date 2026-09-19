@@ -59,10 +59,24 @@ public class RedisKeys {
         return "refreshToken:account:" + accountId;
     }
 
+//    Đếm số lần gọi /meals/analyze (AI phân tích ảnh) của 1 account trong 1 ngày (theo ngày
+//    Asia/Ho_Chi_Minh) — chống lạm dụng chi phí Gemini. accountId đã là chuỗi UUID, date dạng
+//    yyyy-MM-dd (LocalDate.toString()).
+    public static String aiAnalyzeDailyKey(String accountId, String date) {
+        return "ai:analyze:" + accountId + ":" + date;
+    }
+
+//    Kết quả AI theo SHA-256(model + prompt + bytes ảnh) — nằm ở Redis cache (LRU), mất cũng không sao.
+    public static String aiAnalyzeResultKey(String hash) {
+        return "ai:analyze:result:" + hash;
+    }
+
     public static final long TTL_REFRESH_TOKEN         = 14 * 24 * 3600L; // 14 ngày
     public static final long TTL_OTP                   = 5 * 60L;         // 5 phút
     public static final long TTL_OTP_RATE_LIMIT         = 60 * 60L;       // 1 giờ
     public static final long TTL_OTP_RESEND_COOLDOWN   = 60L;             // 60 giây giữa 2 lần gửi OTP
     public static final long TTL_LOGIN_ATTEMPT_WINDOW  = 15 * 60L;        // 15 phút
+    public static final long TTL_AI_ANALYZE_DAILY      = 26 * 3600L;      // 26h — dư qua nửa đêm VN vẫn còn đếm
+    public static final long TTL_AI_ANALYZE_RESULT     = 7 * 24 * 3600L;  // 7 ngày
 
 }

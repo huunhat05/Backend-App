@@ -73,6 +73,11 @@ app:
     connect-timeout-ms: 3000
     read-timeout-ms: 5000
 
+  # CORS cho Flutter web (mobile không bị ảnh hưởng). Danh sách origin pattern, phân cách bằng dấu phẩy.
+  # Mặc định chỉ mở localhost mọi port cho dev; khi deploy web thật thì thêm domain vào CORS_ALLOWED_ORIGINS.
+  cors:
+    allowed-origin-patterns: ${CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*}
+
   jwt:
     # HS256 yêu cầu secret >= 32 bytes, production PHẢI set qua biến môi trường JWT_SECRET
     secret: ${JWT_SECRET:snaf-dev-secret-change-me-min-32-bytes-long-2026}

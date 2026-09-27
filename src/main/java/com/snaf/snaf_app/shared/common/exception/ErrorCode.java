@@ -45,7 +45,18 @@ public enum ErrorCode {
     INVALID_IMAGE         ("invalid_image",         HttpStatus.BAD_REQUEST,          "Ảnh không hợp lệ (chỉ nhận JPEG/PNG/WEBP, tối đa 8MB)"),
     AI_NOT_CONFIGURED     ("ai_not_configured",     HttpStatus.SERVICE_UNAVAILABLE,  "Tính năng phân tích ảnh chưa được cấu hình"),
     AI_ANALYSIS_FAILED    ("ai_analysis_failed",    HttpStatus.BAD_GATEWAY,          "Không phân tích được ảnh, vui lòng thử lại"),
-    AI_DAILY_LIMIT_EXCEEDED("ai_daily_limit_exceeded", HttpStatus.TOO_MANY_REQUESTS, "Bạn đã dùng hết lượt phân tích ảnh hôm nay");
+    AI_DAILY_LIMIT_EXCEEDED("ai_daily_limit_exceeded", HttpStatus.TOO_MANY_REQUESTS, "Bạn đã dùng hết lượt phân tích ảnh hôm nay"),
+
+    // ── Hồ sơ chưa hoàn thiện (dùng chung cho các tính năng cần targets) ─────────
+    PROFILE_INCOMPLETE    ("profile_incomplete",     HttpStatus.BAD_REQUEST,          "Vui lòng hoàn thiện hồ sơ sức khỏe trước"),
+
+    // ── Gợi ý món còn thiếu (GET /nutrition/suggestions) ───────────────────────────
+    AI_SUGGESTION_LIMIT_EXCEEDED("ai_suggestion_limit_exceeded", HttpStatus.TOO_MANY_REQUESTS, "Bạn đã dùng hết lượt gợi ý món hôm nay"),
+
+    // ── AI Coach (chat) ─────────────────────────────────────────────────────────
+    AI_COACH_LIMIT_EXCEEDED("ai_coach_limit_exceeded", HttpStatus.TOO_MANY_REQUESTS, "Bạn đã dùng hết lượt hỏi AI Coach hôm nay"),
+    COACH_MESSAGE_INVALID  ("coach_message_invalid",   HttpStatus.BAD_REQUEST,        "Tin nhắn không hợp lệ"),
+    COACH_MESSAGE_NOT_FOUND("coach_message_not_found", HttpStatus.NOT_FOUND,          "Không tìm thấy tin nhắn");
 
 
     private final String code;

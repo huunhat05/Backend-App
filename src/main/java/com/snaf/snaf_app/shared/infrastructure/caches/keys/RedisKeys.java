@@ -71,6 +71,23 @@ public class RedisKeys {
         return "ai:analyze:result:" + hash;
     }
 
+//    Đếm số lần gọi GET /nutrition/suggestions (gợi ý món) của 1 account/ngày (VN) — chống lạm
+//    dụng chi phí Gemini. Cache hit KHÔNG tăng counter này (xem NutritionSuggestionService).
+    public static String aiSuggestionDailyKey(String accountId, String date) {
+        return "ai:suggestion:" + accountId + ":" + date;
+    }
+
+//    Kết quả gợi ý món — cache DÙNG CHUNG giữa mọi user (không theo accountId) theo
+//    SHA-256(model + promptHash + goal + mealType + remaining đã làm tròn bucket).
+    public static String aiSuggestionResultKey(String hash) {
+        return "ai:suggestion:result:" + hash;
+    }
+
+//    Đếm số lần gọi POST /coach/messages (AI Coach) của 1 account/ngày (VN).
+    public static String aiCoachDailyKey(String accountId, String date) {
+        return "ai:coach:" + accountId + ":" + date;
+    }
+
     public static final long TTL_REFRESH_TOKEN         = 14 * 24 * 3600L; // 14 ngày
     public static final long TTL_OTP                   = 5 * 60L;         // 5 phút
     public static final long TTL_OTP_RATE_LIMIT         = 60 * 60L;       // 1 giờ
@@ -78,5 +95,8 @@ public class RedisKeys {
     public static final long TTL_LOGIN_ATTEMPT_WINDOW  = 15 * 60L;        // 15 phút
     public static final long TTL_AI_ANALYZE_DAILY      = 26 * 3600L;      // 26h — dư qua nửa đêm VN vẫn còn đếm
     public static final long TTL_AI_ANALYZE_RESULT     = 7 * 24 * 3600L;  // 7 ngày
+    /** Dùng chung cho mọi counter hạn mức AI/ngày (analyze/suggestion/coach) — xem AiDailyQuota. */
+    public static final long TTL_AI_DAILY_COUNTER       = 26 * 3600L;      // 26h — dư qua nửa đêm VN vẫn còn đếm
+    public static final long TTL_AI_SUGGESTION_RESULT   = 24 * 3600L;      // 24h (xem contract mục 2)
 
 }

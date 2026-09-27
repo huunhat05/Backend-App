@@ -101,6 +101,8 @@ app:
     timeout-ms: 45000
     daily-limit: ${AI_DAILY_LIMIT:30}                  # số lần /meals/analyze tối đa/account/ngày (VN timezone)
     thinking-level: ${GEMINI_THINKING_LEVEL:LOW}       # LOW để phản hồi nhanh (MINIMAL/LOW/MEDIUM/HIGH)
+    suggestion-daily-limit: ${AI_SUGGESTION_DAILY_LIMIT:20}  # số lần GET /nutrition/suggestions (cache miss) tối đa/account/ngày
+    coach-daily-limit: ${AI_COACH_DAILY_LIMIT:20}            # số lần POST /coach/messages tối đa/account/ngày
 
     # Giá Gemini (USD / 1 triệu token) dùng để tính cost_usd snapshot cho ai_usage_logs.
     # Giá gemini-3.8-flash: ưu đãi ra mắt $0.75 in / $3.75 out / $0.07 cached, áp dụng tới

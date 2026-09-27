@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -15,4 +16,7 @@ public interface WeightLogRepository extends JpaRepository<WeightLog, UUID> {
 
     /** Dùng để xác định "ngày log mới nhất của account" (PUT /weights/{date}, xem contract). */
     Optional<WeightLog> findFirstByAccountIdOrderByLogDateDesc(UUID accountId);
+
+    /** Vài log cân nặng gần nhất — dùng cho context AI Coach (xem CoachContextBuilder). */
+    List<WeightLog> findTop5ByAccountIdOrderByLogDateDesc(UUID accountId);
 }

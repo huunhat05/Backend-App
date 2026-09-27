@@ -28,4 +28,8 @@ public interface MealRepository extends JpaRepository<Meal, UUID> {
 
     @EntityGraph(attributePaths = "items")
     Optional<Meal> findWithItemsByIdAndAccountId(UUID id, UUID accountId);
+
+    /** Dùng cho AI Coach — tổng hợp 7 ngày gần nhất (xem CoachContextBuilder). */
+    @EntityGraph(attributePaths = "items")
+    List<Meal> findByAccountIdAndMealDateBetween(UUID accountId, LocalDate from, LocalDate to);
 }

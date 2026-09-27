@@ -1,6 +1,7 @@
 package com.snaf.snaf_app.modules.nutrition.controller;
 
 import com.snaf.snaf_app.modules.nutrition.dto.response.FoodAnalysisResponse;
+import com.snaf.snaf_app.modules.nutrition.enums.MealType;
 import com.snaf.snaf_app.modules.nutrition.services.FoodAnalysisService;
 import com.snaf.snaf_app.shared.common.response.ApiResponse;
 import lombok.RequiredArgsConstructor;
@@ -32,8 +33,9 @@ public class FoodAnalysisController {
     public ResponseEntity<ApiResponse<FoodAnalysisResponse>> analyze(
             @AuthenticationPrincipal UUID accountId,
             @RequestPart("image") MultipartFile image,
-            @RequestParam(value = "note", required = false) String note) {
-        FoodAnalysisResponse result = foodAnalysisService.analyze(accountId, image, note);
+            @RequestParam(value = "note", required = false) String note,
+            @RequestParam(value = "mealType", required = false) MealType mealType) {
+        FoodAnalysisResponse result = foodAnalysisService.analyze(accountId, image, note, mealType);
 
         return ResponseEntity.ok(ApiResponse.<FoodAnalysisResponse>builder()
                 .message("Phân tích ảnh món ăn thành công.")

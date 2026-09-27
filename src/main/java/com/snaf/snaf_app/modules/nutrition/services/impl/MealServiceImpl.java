@@ -2,8 +2,8 @@ package com.snaf.snaf_app.modules.nutrition.services.impl;
 
 import tools.jackson.databind.JsonNode;
 import com.snaf.snaf_app.modules.nutrition.dto.request.AddMealItemsRequest;
-import com.snaf.snaf_app.shared.common.util.DateUtils;
 import com.snaf.snaf_app.modules.nutrition.dto.request.MealItemRequest;
+import com.snaf.snaf_app.modules.nutrition.dto.request.MealScoreRequest;
 import com.snaf.snaf_app.modules.nutrition.dto.response.MealItemResponse;
 import com.snaf.snaf_app.modules.nutrition.dto.response.MealResponse;
 import com.snaf.snaf_app.modules.nutrition.dto.response.NutritionDayResponse;
@@ -13,13 +13,18 @@ import com.snaf.snaf_app.modules.nutrition.enums.MealSource;
 import com.snaf.snaf_app.modules.nutrition.enums.MealType;
 import com.snaf.snaf_app.modules.nutrition.repository.MealRepository;
 import com.snaf.snaf_app.modules.nutrition.services.MealService;
+import com.snaf.snaf_app.modules.profile.dto.response.ProfileResponse;
 import com.snaf.snaf_app.modules.profile.entity.WeightLog;
 import com.snaf.snaf_app.modules.profile.repository.WeightLogRepository;
 import com.snaf.snaf_app.modules.profile.services.ProfileService;
 import com.snaf.snaf_app.shared.common.dto.MacroTotals;
+import com.snaf.snaf_app.shared.common.dto.MealScore;
 import com.snaf.snaf_app.shared.common.dto.TargetsResponse;
+import com.snaf.snaf_app.shared.common.enums.FoodFlag;
+import com.snaf.snaf_app.shared.common.enums.Goal;
 import com.snaf.snaf_app.shared.common.exception.ApiException;
 import com.snaf.snaf_app.shared.common.exception.ErrorCode;
+import com.snaf.snaf_app.shared.common.nutrition.MealScoreCalculator;
 import com.snaf.snaf_app.shared.common.util.DateUtils;
 import com.snaf.snaf_app.shared.infrastructure.storage.ImageStorageService;
 import lombok.RequiredArgsConstructor;
@@ -34,8 +39,10 @@ import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -64,11 +71,13 @@ public class MealServiceImpl implements MealService {
         Map<MealType, Meal> byType = new EnumMap<>(MealType.class);
         meals.forEach(meal -> byType.put(meal.getMealType(), meal));
 
+        ScoringContext scoring = loadScoring(accountId);
+
         MacroTotals dayTotals = MacroTotals.zero();
         List<MealResponse> mealResponses = new java.util.ArrayList<>();
         for (MealType type : MealType.values()) { // thứ tự khai báo enum = BREAKFAST, LUNCH, DINNER, SNACK
             Meal meal = byType.get(type);
-            MealResponse mealResponse = (meal != null) ? toMealResponse(meal) : emptySlot(date, type);
+            MealResponse mealResponse = (meal != null) ? toMealResponse(meal, scoring) : emptySlot(date, type);
             mealResponses.add(mealResponse);
             dayTotals = dayTotals.plus(mealResponse.getTotals());
         }
@@ -76,15 +85,60 @@ public class MealServiceImpl implements MealService {
         Double weightKg = weightLogRepository.findByAccountIdAndLogDate(accountId, date)
                 .map(WeightLog::getWeightKg)
                 .orElse(null);
-        TargetsResponse targets = profileService.getCurrentTargets(accountId);
 
         return NutritionDayResponse.builder()
                 .date(date)
                 .totals(dayTotals)
-                .targets(targets)
+                .targets(scoring.targets())
                 .weightKg(weightKg)
                 .meals(mealResponses)
                 .build();
+    }
+
+    /**
+     * POST /meals/score — chấm điểm thuần từ items client gửi (không đụng DB/AI), dùng lại
+     * đúng {@link MealScoreCalculator} như POST /meals/analyze (xem contract 1.3).
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public MealScore score(UUID accountId, MealScoreRequest request) {
+        TargetsResponse targets = profileService.getCurrentTargets(accountId);
+        if (targets == null) {
+            return null;
+        }
+        Goal goal = resolveGoal(accountId);
+
+        MacroTotals mealTotals = MacroTotals.zero();
+        for (MealItemRequest item : request.getItems()) {
+            mealTotals = mealTotals.plus(MacroTotals.builder()
+                    .calories(item.getCalories())
+                    .proteinG(item.getProteinG())
+                    .fatG(item.getFatG())
+                    .carbsG(item.getCarbsG())
+                    .build());
+        }
+
+        Set<FoodFlag> flags = FoodFlag.parseAll(request.getFlags());
+
+        return MealScoreCalculator.calculate(request.getMealType(), goal, targets, mealTotals, flags, request.getAiQuality());
+    }
+
+    /** Targets + goal của user để chấm điểm các meal trả về — load 1 lần mỗi request. */
+    private record ScoringContext(TargetsResponse targets, Goal goal) {
+    }
+
+    private ScoringContext loadScoring(UUID accountId) {
+        TargetsResponse targets = profileService.getCurrentTargets(accountId);
+        return new ScoringContext(targets, targets != null ? resolveGoal(accountId) : null);
+    }
+
+    private Goal resolveGoal(UUID accountId) {
+        try {
+            ProfileResponse profile = profileService.getProfile(accountId);
+            return profile != null ? profile.getGoal() : null;
+        } catch (Exception ex) {
+            return null;
+        }
     }
 
     @Override
@@ -114,6 +168,8 @@ public class MealServiceImpl implements MealService {
             }
         }
 
+        String itemFlags = FoodFlag.toCsv(FoodFlag.parseAll(request.getFlags()));
+        Integer itemAiQuality = request.getAiQuality();
         int nextPosition = meal.getItems().stream()
                 .mapToInt(MealItem::getPosition)
                 .max()
@@ -129,6 +185,8 @@ public class MealServiceImpl implements MealService {
                     .proteinG(itemRequest.getProteinG())
                     .fatG(itemRequest.getFatG())
                     .carbsG(itemRequest.getCarbsG())
+                    .flags(itemFlags)
+                    .aiQuality(itemAiQuality)
                     .position(nextPosition++)
                     .build();
             meal.getItems().add(item);
@@ -136,7 +194,7 @@ public class MealServiceImpl implements MealService {
 
         Meal saved = mealRepository.saveAndFlush(meal);
         log.info("Thêm {} món vào meal accountId={}, date={}, mealType={}", request.getItems().size(), accountId, date, mealType);
-        return toMealResponse(saved);
+        return toMealResponse(saved, loadScoring(accountId));
     }
 
     /**
@@ -213,7 +271,7 @@ public class MealServiceImpl implements MealService {
         }
 
         Meal saved = mealRepository.saveAndFlush(meal);
-        return toMealResponse(saved);
+        return toMealResponse(saved, loadScoring(accountId));
     }
 
     private LocalTime parseEatenTime(String raw) {
@@ -241,7 +299,7 @@ public class MealServiceImpl implements MealService {
         item.setCarbsG(request.getCarbsG());
 
         Meal saved = mealRepository.saveAndFlush(meal);
-        return toMealResponse(saved);
+        return toMealResponse(saved, loadScoring(accountId));
     }
 
     @Override
@@ -265,7 +323,7 @@ public class MealServiceImpl implements MealService {
         }
 
         Meal saved = mealRepository.saveAndFlush(meal);
-        return toMealResponse(saved);
+        return toMealResponse(saved, loadScoring(accountId));
     }
 
     @Override
@@ -287,7 +345,7 @@ public class MealServiceImpl implements MealService {
                 .orElseThrow(() -> new ApiException(ErrorCode.MEAL_ITEM_NOT_FOUND));
     }
 
-    private MealResponse toMealResponse(Meal meal) {
+    private MealResponse toMealResponse(Meal meal, ScoringContext scoring) {
         List<MealItemResponse> items = meal.getItems().stream()
                 .sorted(Comparator.comparing(MealItem::getPosition))
                 .map(this::toItemResponse)
@@ -302,6 +360,14 @@ public class MealServiceImpl implements MealService {
                         .build())
                 .reduce(MacroTotals.zero(), MacroTotals::plus);
 
+        MealScore score = null;
+        if (scoring.targets() != null && !items.isEmpty()) {
+            Set<FoodFlag> flags = EnumSet.noneOf(FoodFlag.class);
+            meal.getItems().forEach(item -> flags.addAll(FoodFlag.fromCsv(item.getFlags())));
+            Integer aiQuality = computeMealAiQuality(meal.getItems());
+            score = MealScoreCalculator.calculate(meal.getMealType(), scoring.goal(), scoring.targets(), totals, flags, aiQuality);
+        }
+
         return MealResponse.builder()
                 .id(meal.getId())
                 .mealType(meal.getMealType())
@@ -312,7 +378,36 @@ public class MealServiceImpl implements MealService {
                 .source(meal.getSource())
                 .totals(totals)
                 .items(items)
+                .score(score)
                 .build();
+    }
+
+    /**
+     * QUALITY của bữa đã lưu = trung bình có trọng số calo của điểm quality từng món: món có
+     * ai_quality → dùng nó; món không có → điểm rule từ flags CỦA MÓN ĐÓ (xem
+     * MealScoreCalculator#ruleQualityPoints). Tổng calo = 0 → trung bình thường (không trọng số).
+     * Trả về null (→ MealScoreCalculator dùng rule theo flags union, qualitySource=RULE) nếu
+     * KHÔNG có món nào có ai_quality — tức không đổi hành vi so với trước khi có tính năng này.
+     */
+    private Integer computeMealAiQuality(List<MealItem> items) {
+        boolean hasAnyAiQuality = items.stream().anyMatch(item -> item.getAiQuality() != null);
+        if (!hasAnyAiQuality) {
+            return null;
+        }
+        double weightedSum = 0;
+        double weightTotal = 0;
+        double simpleSum = 0;
+        for (MealItem item : items) {
+            int itemQuality = item.getAiQuality() != null
+                    ? item.getAiQuality()
+                    : MealScoreCalculator.ruleQualityPoints(FoodFlag.fromCsv(item.getFlags()));
+            double weight = item.getCalories() != null ? item.getCalories() : 0.0;
+            weightedSum += itemQuality * weight;
+            weightTotal += weight;
+            simpleSum += itemQuality;
+        }
+        double average = weightTotal > 0 ? weightedSum / weightTotal : simpleSum / items.size();
+        return (int) Math.round(average);
     }
 
     /**

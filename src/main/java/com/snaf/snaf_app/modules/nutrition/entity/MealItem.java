@@ -47,6 +47,21 @@ public class MealItem extends BaseEntity {
     @Column(name = "carbs_g", nullable = false)
     private Double carbsG;
 
+    /**
+     * Nhãn dinh dưỡng AI gán cho ảnh chứa món này (CSV tên FoodFlag, null = không có) —
+     * dùng chấm điểm bữa đã lưu, xem FoodFlag#toCsv/#fromCsv.
+     */
+    @Column(name = "flags", length = 200)
+    private String flags;
+
+    /**
+     * Điểm QUALITY (0–15) do AI chấm cho ảnh chứa món này (null = không có, vd món tạo thủ công
+     * hoặc cache cũ trước khi có field này) — dùng thay công thức rule từ flags khi chấm điểm lại
+     * bữa đã lưu, xem MealScoreCalculator/MealServiceImpl#toMealResponse.
+     */
+    @Column(name = "ai_quality")
+    private Integer aiQuality;
+
     /** Thứ tự hiển thị trong bữa — món mới append cuối (position tăng dần), xem contract. */
     @Column(name = "position", nullable = false)
     private Integer position;

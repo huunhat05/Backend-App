@@ -1,5 +1,7 @@
 package com.snaf.snaf_app.modules.nutrition.dto.response;
 
+import com.snaf.snaf_app.modules.nutrition.enums.MealType;
+import com.snaf.snaf_app.shared.common.dto.MealScore;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -33,6 +35,30 @@ public class FoodAnalysisResponse {
      * ảnh được "chốt" (promote) vào meal — KHÔNG phải URL, chỉ là object key.
      */
     private String imageKey;
+
+    /**
+     * Nhãn đặc điểm bữa ăn do AI chọn (tập giá trị cố định, xem {@link com.snaf.snaf_app.shared.common.enums.FoodFlag}) —
+     * giá trị lạ đã bị lọc bỏ khi parse. Được cache cùng ảnh (xem PROMPT_HASH).
+     */
+    private List<String> flags;
+
+    /** 1 câu bình luận thân thiện của AI về bữa ăn (≤ 120 ký tự), null nếu food=false. Được cache cùng ảnh. */
+    private String comment;
+
+    /**
+     * Điểm chất lượng dinh dưỡng của món (0–15) do AI chấm — dùng cho thành phần QUALITY của
+     * {@link com.snaf.snaf_app.shared.common.nutrition.MealScoreCalculator}, KHÔNG xét khẩu
+     * phần/tổng calo (công thức đã lo phần đó). null nếu food=false hoặc model không trả field
+     * này. Được cache cùng ảnh (xem PROMPT_HASH) — cache cũ trước khi có field này → null (rule
+     * theo flags tự động thay thế, xem MealScoreCalculator).
+     */
+    private Integer quality;
+
+    /** mealType đã dùng để chấm điểm — param client gửi, hoặc suy từ giờ VN nếu thiếu. KHÔNG cache (phụ thuộc giờ gọi). */
+    private MealType mealType;
+
+    /** null nếu food=false hoặc user chưa có targets (hồ sơ chưa hoàn thiện). KHÔNG cache (phụ thuộc user/giờ). */
+    private MealScore score;
 
     @Getter
     @Setter

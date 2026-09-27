@@ -3,6 +3,8 @@ package com.snaf.snaf_app.modules.nutrition.dto.request;
 import com.snaf.snaf_app.modules.nutrition.enums.MealSource;
 import com.snaf.snaf_app.modules.nutrition.enums.MealType;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -53,4 +55,19 @@ public class AddMealItemsRequest {
      */
     @Size(max = 255, message = "imageKey không hợp lệ")
     private String imageKey;
+
+    /**
+     * Nhãn dinh dưỡng từ POST /meals/analyze (field flags) — gán cho mọi món trong request này,
+     * dùng chấm điểm bữa đã lưu. Optional, giá trị lạ bị bỏ (FoodFlag#parseOrNull).
+     */
+    @Size(max = 20, message = "Tối đa 20 nhãn")
+    private List<String> flags;
+
+    /**
+     * Điểm QUALITY (0–15) từ POST /meals/analyze (field quality) — gán cho MỌI món trong request
+     * này, giống flags. Optional; PUT sửa món KHÔNG đụng field này.
+     */
+    @Min(value = 0, message = "aiQuality phải từ 0 đến 15")
+    @Max(value = 15, message = "aiQuality phải từ 0 đến 15")
+    private Integer aiQuality;
 }

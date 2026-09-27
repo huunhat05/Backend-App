@@ -3,9 +3,11 @@ package com.snaf.snaf_app.modules.nutrition.controller;
 import tools.jackson.databind.JsonNode;
 import com.snaf.snaf_app.modules.nutrition.dto.request.AddMealItemsRequest;
 import com.snaf.snaf_app.modules.nutrition.dto.request.MealItemRequest;
+import com.snaf.snaf_app.modules.nutrition.dto.request.MealScoreRequest;
 import com.snaf.snaf_app.modules.nutrition.dto.response.MealResponse;
 import com.snaf.snaf_app.modules.nutrition.dto.response.NutritionDayResponse;
 import com.snaf.snaf_app.modules.nutrition.services.MealService;
+import com.snaf.snaf_app.shared.common.dto.MealScore;
 import com.snaf.snaf_app.shared.common.response.ApiResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -48,6 +50,20 @@ public class MealController {
 
         return ResponseEntity.ok(ApiResponse.<NutritionDayResponse>builder()
                 .message("Lấy nhật ký dinh dưỡng trong ngày thành công.")
+                .result(result)
+                .timestamp(LocalDateTime.now())
+                .build());
+    }
+
+    /** Chấm lại điểm bữa ăn khi user sửa món ở màn kết quả phân tích ảnh — KHÔNG tốn lượt AI. */
+    @PostMapping("/meals/score")
+    public ResponseEntity<ApiResponse<MealScore>> score(
+            @AuthenticationPrincipal UUID accountId,
+            @Valid @RequestBody MealScoreRequest request) {
+        MealScore result = mealService.score(accountId, request);
+
+        return ResponseEntity.ok(ApiResponse.<MealScore>builder()
+                .message("Chấm điểm bữa ăn thành công.")
                 .result(result)
                 .timestamp(LocalDateTime.now())
                 .build());

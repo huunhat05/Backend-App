@@ -3,6 +3,7 @@ package com.snaf.snaf_app.modules.nutrition.dto.response;
 import com.snaf.snaf_app.modules.nutrition.enums.MealSource;
 import com.snaf.snaf_app.modules.nutrition.enums.MealType;
 import com.snaf.snaf_app.shared.common.dto.MacroTotals;
+import com.snaf.snaf_app.shared.common.dto.MealScore;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -31,4 +32,10 @@ public class MealResponse {
     private MealSource source;
     private MacroTotals totals;
     private List<MealItemResponse> items;
+
+    /**
+     * Điểm bữa ăn tính lúc đọc (MealScoreCalculator, theo targets HIỆN TẠI) từ totals + union
+     * flags các món. null nếu slot trống hoặc user chưa có targets.
+     */
+    private MealScore score;
 }

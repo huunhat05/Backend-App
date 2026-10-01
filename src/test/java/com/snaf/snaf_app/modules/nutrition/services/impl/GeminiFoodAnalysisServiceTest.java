@@ -1,5 +1,7 @@
 package com.snaf.snaf_app.modules.nutrition.services.impl;
 
+import com.snaf.snaf_app.modules.subscription.config.PlanLimitsConfig.PlanLimits;
+import com.snaf.snaf_app.modules.subscription.services.EntitlementService;
 import com.snaf.snaf_app.modules.aiusage.services.AiUsageRecordService;
 import com.snaf.snaf_app.modules.nutrition.dto.response.FoodAnalysisResponse;
 import com.snaf.snaf_app.modules.nutrition.enums.MealType;
@@ -30,6 +32,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 /**
@@ -43,6 +46,7 @@ class GeminiFoodAnalysisServiceTest {
     @Mock private AiUsageRecordService aiUsageRecordService;
     @Mock private GeminiClient geminiClient;
     @Mock private ProfileService profileService;
+    @Mock private EntitlementService entitlementService;
 
     private RedisSupported cacheRedis;
     private AiDailyQuota aiDailyQuota;
@@ -59,8 +63,8 @@ class GeminiFoodAnalysisServiceTest {
         aiDailyQuota = new AiDailyQuota(dailyRedis);
 
         service = new GeminiFoodAnalysisService(objectMapper, cacheRedis, imageStorageService,
-                aiUsageRecordService, geminiClient, aiDailyQuota, profileService);
-        ReflectionTestUtils.setField(service, "dailyLimit", 30L);
+                aiUsageRecordService, geminiClient, aiDailyQuota, profileService, entitlementService);
+        lenient().when(entitlementService.limits(any())).thenReturn(new PlanLimits(30, 20, 20, 0, 0));
         ReflectionTestUtils.setField(service, "maxImageBytes", 8_388_608L);
 
         when(geminiClient.model()).thenReturn("gemini-3.8-flash");

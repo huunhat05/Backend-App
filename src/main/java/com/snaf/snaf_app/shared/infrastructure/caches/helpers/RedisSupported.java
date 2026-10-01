@@ -3,7 +3,9 @@ package com.snaf.snaf_app.shared.infrastructure.caches.helpers;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
@@ -13,6 +15,23 @@ import java.util.concurrent.TimeUnit;
 public class RedisSupported {
 
     private final StringRedisTemplate redisTemplate;
+
+    // Check-then-increment nguyên tử: chỉ INCR khi counter < limit (lần bị từ chối KHÔNG tăng);
+    // đặt TTL khi key mới tạo. Trả -1 nếu đã chạm hạn mức.
+    private static final DefaultRedisScript<Long> CONSUME_SCRIPT = new DefaultRedisScript<>("""
+            local cur = tonumber(redis.call('GET', KEYS[1]) or '0')
+            if cur >= tonumber(ARGV[1]) then return -1 end
+            local n = redis.call('INCR', KEYS[1])
+            if n == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2])) end
+            return n
+            """, Long.class);
+
+    // Hoàn lại 1 lượt, không xuống dưới 0 (giữ nguyên TTL hiện có).
+    private static final DefaultRedisScript<Long> RELEASE_SCRIPT = new DefaultRedisScript<>("""
+            local cur = tonumber(redis.call('GET', KEYS[1]) or '0')
+            if cur <= 0 then return 0 end
+            return redis.call('DECR', KEYS[1])
+            """, Long.class);
 
     // ── String operations ──────────────────────────────────
 
@@ -48,6 +67,17 @@ public class RedisSupported {
             redisTemplate.expire(key, ttlSeconds, TimeUnit.SECONDS);
         }
         return count != null ? count : 0L;
+    }
+
+    /** @return counter sau khi tăng, hoặc -1 nếu counter đã >= limit (không tăng). */
+    public long incrementIfBelow(String key, long limit, long ttlSeconds) {
+        Long result = redisTemplate.execute(CONSUME_SCRIPT, List.of(key), String.valueOf(limit), String.valueOf(ttlSeconds));
+        return result != null ? result : -1L;
+    }
+
+    /** Giảm counter 1 đơn vị, không xuống dưới 0. */
+    public void decrementFloorZero(String key) {
+        redisTemplate.execute(RELEASE_SCRIPT, List.of(key));
     }
 
     public long getCounter(String key) {

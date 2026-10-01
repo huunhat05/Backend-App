@@ -17,6 +17,7 @@ import com.snaf.snaf_app.modules.profile.dto.response.ProfileResponse;
 import com.snaf.snaf_app.modules.profile.entity.WeightLog;
 import com.snaf.snaf_app.modules.profile.repository.WeightLogRepository;
 import com.snaf.snaf_app.modules.profile.services.ProfileService;
+import com.snaf.snaf_app.modules.subscription.services.EntitlementService;
 import com.snaf.snaf_app.shared.common.dto.MacroTotals;
 import com.snaf.snaf_app.shared.common.dto.MealScore;
 import com.snaf.snaf_app.shared.common.dto.TargetsResponse;
@@ -60,11 +61,14 @@ public class MealServiceImpl implements MealService {
     private final WeightLogRepository weightLogRepository;
     private final ProfileService profileService;
     private final ImageStorageService imageStorageService;
+    private final EntitlementService entitlementService;
 
     @Override
     @Transactional(readOnly = true)
     public NutritionDayResponse getDay(UUID accountId, String rawDate) {
         LocalDate date = DateUtils.parseAndValidate(rawDate);
+        // Gói Free chỉ xem được historyDays ngày gần nhất → 403 pro_required.
+        entitlementService.assertHistoryAccess(accountId, date);
 
         // 1 query duy nhất (JOIN FETCH items qua @EntityGraph) — tránh N+1 khi build 4 slot.
         List<Meal> meals = mealRepository.findByAccountIdAndMealDate(accountId, date);
@@ -146,6 +150,7 @@ public class MealServiceImpl implements MealService {
     public MealResponse addMealItems(UUID accountId, AddMealItemsRequest request) {
         LocalDate date = request.getDate();
         DateUtils.validateRange(date);
+        entitlementService.assertHistoryAccess(accountId, date);
         MealType mealType = request.getMealType();
         validateImageKeyOwnership(accountId, request.getImageKey());
 
@@ -247,6 +252,7 @@ public class MealServiceImpl implements MealService {
     public MealResponse patchMeal(UUID accountId, UUID mealId, JsonNode body) {
         Meal meal = mealRepository.findWithItemsByIdAndAccountId(mealId, accountId)
                 .orElseThrow(() -> new ApiException(ErrorCode.MEAL_NOT_FOUND));
+        entitlementService.assertHistoryAccess(accountId, meal.getMealDate());
 
         if (body != null && body.has("eatenTime")) {
             JsonNode node = body.get("eatenTime");
@@ -287,6 +293,7 @@ public class MealServiceImpl implements MealService {
     public MealResponse updateItem(UUID accountId, UUID mealId, UUID itemId, MealItemRequest request) {
         Meal meal = mealRepository.findWithItemsByIdAndAccountId(mealId, accountId)
                 .orElseThrow(() -> new ApiException(ErrorCode.MEAL_NOT_FOUND));
+        entitlementService.assertHistoryAccess(accountId, meal.getMealDate());
 
         MealItem item = findItemOrThrow(meal, itemId);
 
@@ -307,6 +314,7 @@ public class MealServiceImpl implements MealService {
     public MealResponse deleteItem(UUID accountId, UUID mealId, UUID itemId) {
         Meal meal = mealRepository.findWithItemsByIdAndAccountId(mealId, accountId)
                 .orElseThrow(() -> new ApiException(ErrorCode.MEAL_NOT_FOUND));
+        entitlementService.assertHistoryAccess(accountId, meal.getMealDate());
 
         MealItem item = findItemOrThrow(meal, itemId);
         meal.getItems().remove(item);
@@ -331,6 +339,7 @@ public class MealServiceImpl implements MealService {
     public void deleteMeal(UUID accountId, UUID mealId) {
         Meal meal = mealRepository.findByIdAndAccountId(mealId, accountId)
                 .orElseThrow(() -> new ApiException(ErrorCode.MEAL_NOT_FOUND));
+        entitlementService.assertHistoryAccess(accountId, meal.getMealDate());
         mealRepository.delete(meal);
         if (StringUtils.hasText(meal.getImageUrl())) {
             imageStorageService.delete(meal.getImageUrl());

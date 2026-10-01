@@ -55,6 +55,7 @@ class MealServiceImplTest {
     @Mock private MealRepository mealRepository;
     @Mock private WeightLogRepository weightLogRepository;
     @Mock private ProfileService profileService;
+    @Mock private com.snaf.snaf_app.modules.subscription.services.EntitlementService entitlementService;
 
     @InjectMocks
     private MealServiceImpl mealService;

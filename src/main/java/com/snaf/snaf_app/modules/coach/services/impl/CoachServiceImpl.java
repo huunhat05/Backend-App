@@ -2,6 +2,8 @@ package com.snaf.snaf_app.modules.coach.services.impl;
 
 import com.google.genai.types.Content;
 import com.google.genai.types.Part;
+import com.snaf.snaf_app.modules.subscription.services.EntitlementService;
+import com.snaf.snaf_app.modules.subscription.config.PlanLimitsConfig.PlanLimits;
 import com.snaf.snaf_app.modules.aiusage.dto.AiUsageRecordCommand;
 import com.snaf.snaf_app.modules.aiusage.enums.AiUsageFeature;
 import com.snaf.snaf_app.modules.aiusage.enums.AiUsageStatus;
@@ -36,13 +38,13 @@ import com.snaf.snaf_app.shared.infrastructure.caches.helpers.AiDailyQuota;
 import com.snaf.snaf_app.shared.infrastructure.caches.keys.RedisKeys;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -90,9 +92,7 @@ public class CoachServiceImpl implements CoachService {
     private final GeminiClient geminiClient;
     private final AiDailyQuota aiDailyQuota;
     private final AiUsageRecordService aiUsageRecordService;
-
-    @Value("${app.gemini.coach-daily-limit:20}")
-    private long dailyLimit;
+    private final EntitlementService entitlementService;
 
     @Override
     @Transactional(readOnly = true)
@@ -112,14 +112,30 @@ public class CoachServiceImpl implements CoachService {
 
         boolean hasMore = desc.size() > pageSize;
         List<CoachMessage> page = hasMore ? desc.subList(0, pageSize) : desc;
+
+        // Gói Free chỉ xem lại coachHistoryDays ngày gần nhất: desc theo thời gian nên chỉ cần cắt
+        // từ tin đầu tiên quá hạn trở đi, và báo historyLocked để FE gợi ý nâng cấp. createdAt do
+        // auditing gán theo giờ JVM nên cutoff cũng dùng giờ JVM.
+        PlanLimits limits = entitlementService.limits(accountId);
+        boolean historyLocked = false;
+        if (limits.coachHistoryDays() > 0) {
+            LocalDateTime cutoff = LocalDateTime.now().minusDays(limits.coachHistoryDays());
+            List<CoachMessage> visible = desc.stream().filter(m -> !m.getCreatedAt().isBefore(cutoff)).toList();
+            if (visible.size() < desc.size()) {
+                historyLocked = true;
+                hasMore = false;
+                page = visible.size() > pageSize ? visible.subList(0, pageSize) : visible;
+            }
+        }
         List<CoachMessageResponse> items = new ArrayList<>(page.stream().map(CoachServiceImpl::toResponse).toList());
         Collections.reverse(items); // trả về CŨ → MỚI trong trang (xem contract)
 
         return CoachMessagesPageResponse.builder()
                 .items(items)
                 .hasMore(hasMore)
-                .remainingToday((int) aiDailyQuota.remaining(dailyKey(accountId), dailyLimit))
-                .dailyLimit(dailyLimit)
+                .historyLocked(historyLocked)
+                .remainingToday((int) aiDailyQuota.remaining(dailyKey(accountId), limits.coachDaily()))
+                .dailyLimit(limits.coachDaily())
                 .build();
     }
 
@@ -131,10 +147,28 @@ public class CoachServiceImpl implements CoachService {
         }
 
         String dailyKey = dailyKey(accountId);
+        long dailyLimit = entitlementService.limits(accountId).coachDaily();
         aiDailyQuota.checkAndIncrement(dailyKey, dailyLimit, ErrorCode.AI_COACH_LIMIT_EXCEEDED);
 
+        try {
+            return doPostMessage(accountId, content, dailyKey, dailyLimit);
+        } catch (RuntimeException ex) {
+            // Gemini/lưu lỗi → hoàn lại lượt đã trừ.
+            aiDailyQuota.release(dailyKey);
+            throw ex;
+        }
+    }
+
+    private CoachPostMessageResponse doPostMessage(UUID accountId, String content, String dailyKey, long dailyLimit) {
         List<CoachMessage> historyAsc = new ArrayList<>(
                 coachMessageRepository.findTop10ByAccountIdOrderByCreatedAtDesc(accountId));
+        // Free: không đưa vào prompt các tin cũ hơn coachHistoryDays (cùng mốc cutoff với getMessages,
+        // giờ JVM vì createdAt do auditing gán theo giờ JVM) — tránh lộ nội dung đã bị khóa lịch sử.
+        int coachHistoryDays = entitlementService.limits(accountId).coachHistoryDays();
+        if (coachHistoryDays > 0) {
+            LocalDateTime cutoff = LocalDateTime.now().minusDays(coachHistoryDays);
+            historyAsc.removeIf(m -> m.getCreatedAt().isBefore(cutoff));
+        }
         Collections.reverse(historyAsc); // cũ → mới, làm hội thoại nhiều lượt
 
         String contextText = CoachContextBuilder.build(buildContextData(accountId));

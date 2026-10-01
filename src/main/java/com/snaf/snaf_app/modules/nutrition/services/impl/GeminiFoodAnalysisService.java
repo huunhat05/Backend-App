@@ -2,6 +2,7 @@ package com.snaf.snaf_app.modules.nutrition.services.impl;
 
 import com.google.genai.types.Content;
 import com.google.genai.types.Part;
+import com.snaf.snaf_app.modules.subscription.services.EntitlementService;
 import com.snaf.snaf_app.modules.aiusage.dto.AiUsageRecordCommand;
 import com.snaf.snaf_app.modules.aiusage.enums.AiUsageFeature;
 import com.snaf.snaf_app.modules.aiusage.enums.AiUsageStatus;
@@ -121,9 +122,7 @@ public class GeminiFoodAnalysisService implements FoodAnalysisService {
     private final GeminiClient geminiClient;
     private final AiDailyQuota aiDailyQuota;
     private final ProfileService profileService;
-
-    @Value("${app.gemini.daily-limit:30}")
-    private long dailyLimit;
+    private final EntitlementService entitlementService;
 
     @Value("${app.gemini.max-image-bytes:8388608}")
     private long maxImageBytes;
@@ -134,7 +133,8 @@ public class GeminiFoodAnalysisService implements FoodAnalysisService {
                                       AiUsageRecordService aiUsageRecordService,
                                       GeminiClient geminiClient,
                                       AiDailyQuota aiDailyQuota,
-                                      ProfileService profileService) {
+                                      ProfileService profileService,
+                                      EntitlementService entitlementService) {
         this.objectMapper = objectMapper;
         this.cacheRedis = cacheRedis;
         this.imageStorageService = imageStorageService;
@@ -142,6 +142,7 @@ public class GeminiFoodAnalysisService implements FoodAnalysisService {
         this.geminiClient = geminiClient;
         this.aiDailyQuota = aiDailyQuota;
         this.profileService = profileService;
+        this.entitlementService = entitlementService;
     }
 
     @Override
@@ -172,19 +173,25 @@ public class GeminiFoodAnalysisService implements FoodAnalysisService {
                 : CompletableFuture.supplyAsync(() -> imageStorageService.uploadTemp(accountId, bytes, mimeType));
 
         if (!cacheHit) {
-            GeminiCallResult callResult = callGemini(bytes, mimeType, userNote);
-            if (callResult.failure() != null) {
-                recordUsage(accountId, callResult, AiUsageStatus.FAILED, userNote != null, callResult.failure().getCode());
-                throw new ApiException(callResult.failure());
-            }
             try {
-                result = parse(callResult.text());
-            } catch (ApiException ex) {
-                recordUsage(accountId, callResult, AiUsageStatus.FAILED, userNote != null, ex.getErrorCode().getCode());
+                GeminiCallResult callResult = callGemini(bytes, mimeType, userNote);
+                if (callResult.failure() != null) {
+                    recordUsage(accountId, callResult, AiUsageStatus.FAILED, userNote != null, callResult.failure().getCode());
+                    throw new ApiException(callResult.failure());
+                }
+                try {
+                    result = parse(callResult.text());
+                } catch (ApiException ex) {
+                    recordUsage(accountId, callResult, AiUsageStatus.FAILED, userNote != null, ex.getErrorCode().getCode());
+                    throw ex;
+                }
+                recordUsage(accountId, callResult,
+                        result.isFood() ? AiUsageStatus.SUCCESS : AiUsageStatus.NO_FOOD, userNote != null, null);
+            } catch (RuntimeException ex) {
+                // Gemini/parse lỗi → hoàn lại lượt đã trừ, user không mất lượt oan.
+                aiDailyQuota.release(dailyKey(accountId));
                 throw ex;
             }
-            recordUsage(accountId, callResult,
-                    result.isFood() ? AiUsageStatus.SUCCESS : AiUsageStatus.NO_FOOD, userNote != null, null);
             writeCache(cacheKey, result);
         } else {
             recordUsage(accountId, GeminiCallResult.EMPTY, AiUsageStatus.CACHE_HIT, userNote != null, null);
@@ -291,10 +298,17 @@ public class GeminiFoodAnalysisService implements FoodAnalysisService {
         }
     }
 
-    /** INCR trước khi gọi Gemini (chống lạm dụng chi phí) — vượt hạn mức thì chặn luôn lần này. */
+    /**
+     * INCR trước khi gọi Gemini (chống lạm dụng chi phí) — vượt hạn mức thì chặn luôn lần này.
+     * Hạn mức theo gói (Free/Pro), xem PlanLimitsConfig.
+     */
     private void checkDailyLimit(UUID accountId) {
-        String key = RedisKeys.aiAnalyzeDailyKey(accountId.toString(), DateUtils.today().toString());
-        aiDailyQuota.checkAndIncrement(key, dailyLimit, ErrorCode.AI_DAILY_LIMIT_EXCEEDED);
+        long dailyLimit = entitlementService.limits(accountId).photoAnalysisDaily();
+        aiDailyQuota.checkAndIncrement(dailyKey(accountId), dailyLimit, ErrorCode.AI_DAILY_LIMIT_EXCEEDED);
+    }
+
+    private String dailyKey(UUID accountId) {
+        return RedisKeys.aiAnalyzeDailyKey(accountId.toString(), DateUtils.today().toString());
     }
 
     private byte[] readAndValidate(MultipartFile image) {

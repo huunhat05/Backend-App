@@ -1,5 +1,6 @@
 package com.snaf.snaf_app.modules.nutrition.controller;
 
+import com.snaf.snaf_app.modules.subscription.services.EntitlementService;
 import com.snaf.snaf_app.modules.nutrition.dto.response.MealResponse;
 import com.snaf.snaf_app.modules.nutrition.dto.response.NutritionDayResponse;
 import com.snaf.snaf_app.modules.nutrition.enums.MealSource;
@@ -36,6 +37,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -81,6 +84,9 @@ class MealControllerTest {
 
     @MockitoBean
     private MealService mealService;
+
+    @MockitoBean
+    private EntitlementService entitlementService;
 
     @MockitoBean
     private JwtAuthenticationFilter jwtAuthenticationFilter;
@@ -178,6 +184,17 @@ class MealControllerTest {
         mockMvc.perform(get("/api/v1/nutrition").param("date", "not-a-date").with(authenticated()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("invalid_date"));
+    }
+
+    @Test
+    @DisplayName("GET /nutrition: service ném PRO_REQUIRED (Free xem ngày quá historyDays) -> 403 pro_required")
+    void getDay_freePlanBeyondHistory_returns403ProRequired() throws Exception {
+        when(mealService.getDay(eq(ACCOUNT_ID), anyString()))
+                .thenThrow(new ApiException(ErrorCode.PRO_REQUIRED, "Gói Free chỉ xem được 30 ngày gần nhất."));
+
+        mockMvc.perform(get("/api/v1/nutrition").param("date", "2026-01-01").with(authenticated()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("pro_required"));
     }
 
     @Test

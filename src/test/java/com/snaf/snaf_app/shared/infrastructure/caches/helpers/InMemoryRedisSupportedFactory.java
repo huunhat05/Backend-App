@@ -58,6 +58,27 @@ public final class InMemoryRedisSupportedFactory {
             return val;
         });
 
+        lenient().when(redis.incrementIfBelow(anyString(), anyLong(), anyLong())).thenAnswer(inv -> {
+            String key = inv.getArgument(0);
+            long limit = inv.getArgument(1);
+            long val = store.containsKey(key) ? Long.parseLong(store.get(key)) : 0L;
+            if (val >= limit) {
+                return -1L;
+            }
+            val++;
+            store.put(key, String.valueOf(val));
+            return val;
+        });
+
+        lenient().doAnswer(inv -> {
+            String key = inv.getArgument(0);
+            long val = store.containsKey(key) ? Long.parseLong(store.get(key)) : 0L;
+            if (val > 0) {
+                store.put(key, String.valueOf(val - 1));
+            }
+            return null;
+        }).when(redis).decrementFloorZero(anyString());
+
         lenient().when(redis.getCounter(anyString())).thenAnswer(inv -> {
             String key = inv.getArgument(0);
             return store.containsKey(key) ? Long.parseLong(store.get(key)) : 0L;

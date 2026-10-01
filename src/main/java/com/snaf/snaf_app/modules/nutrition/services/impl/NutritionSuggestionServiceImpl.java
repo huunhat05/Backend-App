@@ -2,6 +2,7 @@ package com.snaf.snaf_app.modules.nutrition.services.impl;
 
 import com.google.genai.types.Content;
 import com.google.genai.types.Part;
+import com.snaf.snaf_app.modules.subscription.services.EntitlementService;
 import com.snaf.snaf_app.modules.aiusage.dto.AiUsageRecordCommand;
 import com.snaf.snaf_app.modules.aiusage.enums.AiUsageFeature;
 import com.snaf.snaf_app.modules.aiusage.enums.AiUsageStatus;
@@ -28,7 +29,6 @@ import com.snaf.snaf_app.shared.infrastructure.caches.helpers.RedisSupported;
 import com.snaf.snaf_app.shared.infrastructure.caches.keys.RedisKeys;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -93,9 +93,7 @@ public class NutritionSuggestionServiceImpl implements NutritionSuggestionServic
     private final AiUsageRecordService aiUsageRecordService;
     private final RedisSupported cacheRedis;
     private final ObjectMapper objectMapper;
-
-    @Value("${app.gemini.suggestion-daily-limit:20}")
-    private long dailyLimit;
+    private final EntitlementService entitlementService;
 
     public NutritionSuggestionServiceImpl(MealService mealService,
                                            ProfileService profileService,
@@ -103,7 +101,8 @@ public class NutritionSuggestionServiceImpl implements NutritionSuggestionServic
                                            AiDailyQuota aiDailyQuota,
                                            AiUsageRecordService aiUsageRecordService,
                                            @Qualifier("cacheRedis") RedisSupported cacheRedis,
-                                           ObjectMapper objectMapper) {
+                                           ObjectMapper objectMapper,
+                                           EntitlementService entitlementService) {
         this.mealService = mealService;
         this.profileService = profileService;
         this.geminiClient = geminiClient;
@@ -111,6 +110,7 @@ public class NutritionSuggestionServiceImpl implements NutritionSuggestionServic
         this.aiUsageRecordService = aiUsageRecordService;
         this.cacheRedis = cacheRedis;
         this.objectMapper = objectMapper;
+        this.entitlementService = entitlementService;
     }
 
     @Override
@@ -125,6 +125,7 @@ public class NutritionSuggestionServiceImpl implements NutritionSuggestionServic
         TargetsResponse remaining = computeRemaining(targets, day.getTotals());
 
         String dailyKey = RedisKeys.aiSuggestionDailyKey(accountId.toString(), DateUtils.today().toString());
+        long dailyLimit = entitlementService.limits(accountId).suggestionDaily();
 
         if (remaining.getCalories() != null && remaining.getCalories() < LOW_REMAINING_THRESHOLD) {
             return NutritionSuggestionResponse.builder()
@@ -160,19 +161,25 @@ public class NutritionSuggestionServiceImpl implements NutritionSuggestionServic
             summary = cachedSummary;
         } else {
             aiDailyQuota.checkAndIncrement(dailyKey, dailyLimit, ErrorCode.AI_SUGGESTION_LIMIT_EXCEEDED);
-            GeminiCallResult callResult = callGemini(type, goal, remaining);
-            if (callResult.failure() != null) {
-                recordUsage(accountId, callResult, AiUsageStatus.FAILED);
-                throw new ApiException(callResult.failure());
-            }
             CachedPayload parsed;
             try {
-                parsed = parse(callResult.text());
-            } catch (ApiException ex) {
-                recordUsage(accountId, callResult, AiUsageStatus.FAILED);
+                GeminiCallResult callResult = callGemini(type, goal, remaining);
+                if (callResult.failure() != null) {
+                    recordUsage(accountId, callResult, AiUsageStatus.FAILED);
+                    throw new ApiException(callResult.failure());
+                }
+                try {
+                    parsed = parse(callResult.text());
+                } catch (ApiException ex) {
+                    recordUsage(accountId, callResult, AiUsageStatus.FAILED);
+                    throw ex;
+                }
+                recordUsage(accountId, callResult, AiUsageStatus.SUCCESS);
+            } catch (RuntimeException ex) {
+                // Gemini/parse lỗi → hoàn lại lượt đã trừ.
+                aiDailyQuota.release(dailyKey);
                 throw ex;
             }
-            recordUsage(accountId, callResult, AiUsageStatus.SUCCESS);
             writeCache(cacheKey, parsed);
             items = parsed.items();
             summary = parsed.summary();

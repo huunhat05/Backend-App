@@ -3,9 +3,12 @@ package com.snaf.snaf_app.modules.auth.repository;
 import com.snaf.snaf_app.modules.auth.entity.Account;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+
+import jakarta.persistence.LockModeType;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -41,4 +44,12 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
      * trên Google). Không cần EntityGraph roles vì chỉ dùng để check tồn tại.
      */
     Optional<Account> findByGoogleId(String googleId);
+
+    /**
+     * SELECT ... FOR UPDATE trên dòng account — dùng để tuần tự hóa grant/revoke Pro đồng thời
+     * của cùng 1 account (phải gọi trong transaction). Rỗng nếu account không tồn tại.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT a FROM Account a WHERE a.id = :id")
+    Optional<Account> findByIdForUpdate(@Param("id") UUID id);
 }

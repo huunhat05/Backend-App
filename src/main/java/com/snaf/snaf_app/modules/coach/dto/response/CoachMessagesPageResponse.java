@@ -17,6 +17,8 @@ import java.util.List;
 public class CoachMessagesPageResponse {
     private List<CoachMessageResponse> items;
     private boolean hasMore;
+    /** true khi còn tin cũ hơn nhưng gói Free không được xem (xem coachHistoryDays). */
+    private boolean historyLocked;
     private int remainingToday;
     private long dailyLimit;
 }

@@ -99,10 +99,7 @@ app:
     model: ${GEMINI_MODEL:gemini-3.8-flash}
     max-image-bytes: 8388608   # 8MB
     timeout-ms: 45000
-    daily-limit: ${AI_DAILY_LIMIT:30}                  # số lần /meals/analyze tối đa/account/ngày (VN timezone)
     thinking-level: ${GEMINI_THINKING_LEVEL:LOW}       # LOW để phản hồi nhanh (MINIMAL/LOW/MEDIUM/HIGH)
-    suggestion-daily-limit: ${AI_SUGGESTION_DAILY_LIMIT:20}  # số lần GET /nutrition/suggestions (cache miss) tối đa/account/ngày
-    coach-daily-limit: ${AI_COACH_DAILY_LIMIT:20}            # số lần POST /coach/messages tối đa/account/ngày
 
     # Giá Gemini (USD / 1 triệu token) dùng để tính cost_usd snapshot cho ai_usage_logs.
     # Giá gemini-3.8-flash: ưu đãi ra mắt $0.75 in / $3.75 out / $0.07 cached, áp dụng tới
@@ -113,6 +110,21 @@ app:
       cached-input-per-million: ${GEMINI_PRICE_CACHED_INPUT:0.07}
       output-per-million: ${GEMINI_PRICE_OUTPUT:3.75}
       usd-to-vnd: ${USD_TO_VND:26000}
+
+  # Giới hạn theo gói (Free/Pro) — đọc ở PlanLimitsConfig. Hạn mức AI tính theo account/ngày
+  # (giờ VN): photo-analysis = /meals/analyze, suggestion = /nutrition/suggestions (cache miss),
+  # coach = POST /coach/messages. history-days / coach-history-days = 0 là không giới hạn.
+  plans:
+    free:
+      photo-analysis-daily: ${FREE_PHOTO_ANALYSIS_DAILY:3}
+      suggestion-daily: ${FREE_SUGGESTION_DAILY:1}
+      coach-daily: ${FREE_COACH_DAILY:5}
+      history-days: ${FREE_HISTORY_DAYS:30}
+      coach-history-days: ${FREE_COACH_HISTORY_DAYS:7}
+    pro:
+      photo-analysis-daily: ${AI_DAILY_LIMIT:30}
+      suggestion-daily: ${AI_SUGGESTION_DAILY_LIMIT:20}
+      coach-daily: ${AI_COACH_DAILY_LIMIT:20}
 
   # Lưu ảnh món ăn (/meals/analyze, /meals) trên Cloudflare R2 (S3-compatible).
   # Để trống bất kỳ giá trị nào bên dưới → tính năng lưu ảnh tự tắt (app vẫn chạy bình thường,

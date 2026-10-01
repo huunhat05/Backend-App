@@ -56,7 +56,10 @@ public enum ErrorCode {
     // ── AI Coach (chat) ─────────────────────────────────────────────────────────
     AI_COACH_LIMIT_EXCEEDED("ai_coach_limit_exceeded", HttpStatus.TOO_MANY_REQUESTS, "Bạn đã dùng hết lượt hỏi AI Coach hôm nay"),
     COACH_MESSAGE_INVALID  ("coach_message_invalid",   HttpStatus.BAD_REQUEST,        "Tin nhắn không hợp lệ"),
-    COACH_MESSAGE_NOT_FOUND("coach_message_not_found", HttpStatus.NOT_FOUND,          "Không tìm thấy tin nhắn");
+    COACH_MESSAGE_NOT_FOUND("coach_message_not_found", HttpStatus.NOT_FOUND,          "Không tìm thấy tin nhắn"),
+
+    // ── Gói Pro ─────────────────────────────────────────────────────────────────
+    PRO_REQUIRED          ("pro_required",          HttpStatus.FORBIDDEN, "Tính năng này dành cho gói Pro");
 
 
     private final String code;

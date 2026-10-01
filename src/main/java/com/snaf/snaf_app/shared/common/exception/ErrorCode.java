@@ -59,7 +59,14 @@ public enum ErrorCode {
     COACH_MESSAGE_NOT_FOUND("coach_message_not_found", HttpStatus.NOT_FOUND,          "Không tìm thấy tin nhắn"),
 
     // ── Gói Pro ─────────────────────────────────────────────────────────────────
-    PRO_REQUIRED          ("pro_required",          HttpStatus.FORBIDDEN, "Tính năng này dành cho gói Pro");
+    PRO_REQUIRED          ("pro_required",          HttpStatus.FORBIDDEN, "Tính năng này dành cho gói Pro"),
+
+    // ── Thanh toán (/billing) ───────────────────────────────────────────────────
+    INVALID_BILLING_CYCLE ("invalid_billing_cycle", HttpStatus.BAD_REQUEST, "Chu kỳ gói không hợp lệ (MONTHLY hoặc YEARLY)"),
+    PAYMENT_METHOD_UNSUPPORTED("payment_method_unsupported", HttpStatus.BAD_REQUEST, "Phương thức thanh toán chưa được hỗ trợ"),
+    CHECKOUT_RATE_LIMITED ("checkout_rate_limited", HttpStatus.TOO_MANY_REQUESTS, "Bạn đã tạo quá nhiều đơn thanh toán, vui lòng thử lại sau"),
+    CHECKOUT_NOT_FOUND    ("checkout_not_found",    HttpStatus.NOT_FOUND, "Không tìm thấy đơn thanh toán"),
+    PAYMENT_NOT_CONFIGURED("payment_not_configured", HttpStatus.SERVICE_UNAVAILABLE, "Thanh toán chưa được cấu hình, vui lòng thử lại sau");
 
 
     private final String code;

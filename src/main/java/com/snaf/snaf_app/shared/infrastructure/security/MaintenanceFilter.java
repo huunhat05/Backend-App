@@ -50,6 +50,9 @@ public class MaintenanceFilter extends OncePerRequestFilter {
             "/api/v1/app/update-config",
             "/api/v1/app/announcement",
             "/api/v1/app/status",
+            // Webhook SePay: tiền user đã chuyển vẫn phải được ghi nhận/cấp Pro khi đang bảo trì
+            // (SePay chỉ retry tối đa 7 lần/5 giờ, chặn 503 lâu có thể làm mất giao dịch).
+            "/api/v1/billing/webhooks/sepay",
     };
 
     private final FlagsmithService flagsmithService;

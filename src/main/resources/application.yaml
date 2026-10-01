@@ -126,6 +126,29 @@ app:
       suggestion-daily: ${AI_SUGGESTION_DAILY_LIMIT:20}
       coach-daily: ${AI_COACH_DAILY_LIMIT:20}
 
+  # Thanh toán gói Pro bằng chuyển khoản QR qua SePay — đọc ở BillingConfig.
+  # Giá/số ngày CHỈ ở server (client không gửi amount). Đổi giá chỉ ảnh hưởng đơn tạo sau đó.
+  billing:
+    plans:
+      monthly:
+        amount: ${BILLING_MONTHLY_AMOUNT:69000}     # VND / 1 tháng
+        days: ${BILLING_MONTHLY_DAYS:30}
+      yearly:
+        amount: ${BILLING_YEARLY_AMOUNT:559000}     # VND / 12 tháng
+        days: ${BILLING_YEARLY_DAYS:365}
+    checkout-ttl-minutes: ${BILLING_CHECKOUT_TTL_MINUTES:15}
+    max-checkouts-per-hour: ${BILLING_MAX_CHECKOUTS_PER_HOUR:5}   # số đơn MỚI tối đa/account/giờ
+    # SePay: webhook-secret để verify HMAC X-SePay-Signature (để trống → từ chối mọi webhook).
+    # bank-code theo SePay (qr.sepay.vn), bank-bin = NAPAS BIN cho VietQR (VietinBank = 970415).
+    # VietinBank cá nhân: nội dung CK phải chứa "SEVQR" để SePay định tuyến (app tự thêm).
+    sepay:
+      webhook-secret: ${SEPAY_WEBHOOK_SECRET:}
+      webhook-tolerance-seconds: 300
+      bank-code: ${SEPAY_BANK_CODE:VietinBank}
+      bank-bin: ${SEPAY_BANK_BIN:970415}
+      account-number: ${SEPAY_ACCOUNT_NUMBER:}
+      account-name: ${SEPAY_ACCOUNT_NAME:}
+
   # Lưu ảnh món ăn (/meals/analyze, /meals) trên Cloudflare R2 (S3-compatible).
   # Để trống bất kỳ giá trị nào bên dưới → tính năng lưu ảnh tự tắt (app vẫn chạy bình thường,
   # imageKey/imageUrl luôn null). Object tạm (prefix "tmp/") dọn qua lifecycle rule trên bucket.

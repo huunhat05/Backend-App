@@ -88,7 +88,14 @@ public class RedisKeys {
         return "ai:coach:" + accountId + ":" + date;
     }
 
-    public static final long TTL_REFRESH_TOKEN         = 14 * 24 * 3600L; // 14 ngày
+//    Đếm số đơn thanh toán MỚI 1 account tạo trong cửa sổ 1 giờ (POST /billing/checkout) —
+//    chống spam tạo đơn. Tái sử dụng đơn PENDING cũ không tăng counter.
+    public static String checkoutRateLimitKey(String accountId) {
+        return "rate:checkout:" + accountId;
+    }
+
+    public static final long TTL_CHECKOUT_RATE_LIMIT   = 60 * 60L;        // 1 giờ
+    public static final long TTL_REFRESH_TOKEN        = 14 * 24 * 3600L; // 14 ngày
     public static final long TTL_OTP                   = 5 * 60L;         // 5 phút
     public static final long TTL_OTP_RATE_LIMIT         = 60 * 60L;       // 1 giờ
     public static final long TTL_OTP_RESEND_COOLDOWN   = 60L;             // 60 giây giữa 2 lần gửi OTP

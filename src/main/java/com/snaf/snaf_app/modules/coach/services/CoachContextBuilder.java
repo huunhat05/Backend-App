@@ -3,6 +3,7 @@ package com.snaf.snaf_app.modules.coach.services;
 import com.snaf.snaf_app.shared.common.dto.MacroTotals;
 import com.snaf.snaf_app.shared.common.dto.TargetsResponse;
 
+import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
@@ -22,10 +23,12 @@ public final class CoachContextBuilder {
         StringBuilder sb = new StringBuilder();
         sb.append("THÔNG TIN NGƯỜI DÙNG:\n");
         appendProfile(sb, data);
-        sb.append("\nHÔM NAY:\n");
+        // Ghi rõ ngày + thứ để model tự quy đổi "hôm qua", "thứ 6", "ngày 19"...
+        sb.append("\nHÔM NAY (").append(label(data.today())).append("):\n");
         appendToday(sb, data);
-        sb.append("\n7 NGÀY GẦN NHẤT (calo ăn/mục tiêu):\n");
+        sb.append("\n7 NGÀY GẦN NHẤT (calo ăn/mục tiêu, đạm, các món):\n");
         appendLast7Days(sb, data);
+        appendRequestedDays(sb, data);
         sb.append("\nCÂN NẶNG GẦN ĐÂY:\n");
         appendWeights(sb, data);
         return sb.toString();
@@ -73,9 +76,65 @@ public final class CoachContextBuilder {
         }
         Integer targetCalories = data.targets() != null ? data.targets().getCalories() : null;
         for (CoachContextData.DaySummary d : days) {
-            sb.append("- ").append(d.date().format(DATE_FMT)).append(": ")
-                    .append(formatCalories(d.totals())).append("/").append(orDash(targetCalories)).append(" kcal\n");
+            sb.append("- ").append(label(d.date())).append(": ");
+            if (d.itemNames() == null || d.itemNames().isEmpty()) {
+                sb.append("không ghi bữa nào\n");
+                continue;
+            }
+            sb.append(formatCalories(d.totals())).append("/").append(orDash(targetCalories)).append(" kcal, đạm ")
+                    .append(formatGram(d.totals() != null ? d.totals().getProteinG() : null)).append("g — ")
+                    .append(joinNames(d.itemNames())).append("\n");
         }
+    }
+
+    /** Chi tiết từng bữa của các ngày người dùng hỏi đích danh (có thể cũ hơn 7 ngày). */
+    private static void appendRequestedDays(StringBuilder sb, CoachContextData data) {
+        List<CoachContextData.RequestedDay> days = data.requestedDays();
+        if (days == null || days.isEmpty()) {
+            return;
+        }
+        sb.append("\nNGÀY NGƯỜI DÙNG ĐANG HỎI (dữ liệu đầy đủ của ngày đó, dùng để trả lời):\n");
+        for (CoachContextData.RequestedDay d : days) {
+            sb.append("- ").append(label(d.date())).append("/").append(d.date().getYear()).append(": ");
+            if (d.locked()) {
+                sb.append("ngoài phạm vi lịch sử của gói Free — hãy nói người dùng cần nâng cấp Pro "
+                        + "để xem lại ngày này, KHÔNG nói là không có dữ liệu\n");
+                continue;
+            }
+            if (d.meals() == null || d.meals().isEmpty()) {
+                sb.append("người dùng không ghi bữa nào trong ngày này\n");
+                continue;
+            }
+            sb.append("tổng ").append(formatCalories(d.totals())).append(" kcal, đạm ")
+                    .append(formatGram(d.totals().getProteinG())).append("g, béo ")
+                    .append(formatGram(d.totals().getFatG())).append("g, carbs ")
+                    .append(formatGram(d.totals().getCarbsG())).append("g\n");
+            for (CoachContextData.TodayMeal m : d.meals()) {
+                sb.append("  + ").append(m.mealType()).append(": ").append(joinNames(m.itemNames()))
+                        .append(" (").append(formatCalories(m.totals())).append(" kcal)\n");
+            }
+        }
+    }
+
+    private static final String[] WEEKDAYS = {"Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật"};
+
+    /** "Thứ 2 12/10" */
+    private static String label(LocalDate date) {
+        if (date == null) {
+            return "?";
+        }
+        return WEEKDAYS[date.getDayOfWeek().getValue() - 1] + " " + date.format(DATE_FMT);
+    }
+
+    /** Tối đa 8 món/dòng để prompt không phình khi một ngày ghi rất nhiều món. */
+    private static String joinNames(List<String> names) {
+        if (names == null || names.isEmpty()) {
+            return "(không rõ món)";
+        }
+        if (names.size() <= 8) {
+            return String.join(", ", names);
+        }
+        return String.join(", ", names.subList(0, 8)) + " và " + (names.size() - 8) + " món khác";
     }
 
     private static void appendWeights(StringBuilder sb, CoachContextData data) {

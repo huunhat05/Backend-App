@@ -16,6 +16,7 @@ import com.snaf.snaf_app.modules.coach.enums.CoachMessageRole;
 import com.snaf.snaf_app.modules.coach.repository.CoachMessageRepository;
 import com.snaf.snaf_app.modules.coach.services.CoachContextBuilder;
 import com.snaf.snaf_app.modules.coach.services.CoachContextData;
+import com.snaf.snaf_app.modules.coach.services.CoachDateParser;
 import com.snaf.snaf_app.modules.coach.services.CoachService;
 import com.snaf.snaf_app.modules.nutrition.dto.response.MealItemResponse;
 import com.snaf.snaf_app.modules.nutrition.dto.response.NutritionDayResponse;
@@ -45,6 +46,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -171,7 +173,8 @@ public class CoachServiceImpl implements CoachService {
         }
         Collections.reverse(historyAsc); // cũ → mới, làm hội thoại nhiều lượt
 
-        String contextText = CoachContextBuilder.build(buildContextData(accountId));
+        String contextText = CoachContextBuilder.build(
+                buildContextData(accountId, requestedDates(content, historyAsc)));
         String systemPrompt = SYSTEM_PROMPT + contextText;
 
         List<Content> contents = new ArrayList<>();
@@ -246,12 +249,74 @@ public class CoachServiceImpl implements CoachService {
                 .id(m.getId())
                 .role(m.getRole())
                 .content(m.getContent())
-                .createdAt(m.getCreatedAt())
+                // createdAt lưu theo giờ JVM (không kèm múi giờ) → gắn offset của JVM để client
+                // đổi đúng về giờ máy người dùng thay vì hiển thị nguyên giờ server.
+                .createdAt(m.getCreatedAt() == null ? null
+                        : m.getCreatedAt().atZone(ZoneId.systemDefault()).toOffsetDateTime())
                 .build();
     }
 
-    /** Gộp hồ sơ + hôm nay + 7 ngày gần nhất + cân nặng gần đây thành context cho Gemini. */
-    private CoachContextData buildContextData(UUID accountId) {
+    /**
+     * Ngày người dùng nhắc tới trong tin nhắn này; nếu tin này không nhắc ngày nào (câu hỏi nối
+     * tiếp kiểu "thế còn bữa trưa?") thì lấy theo tin nhắn gần nhất của họ trong lịch sử.
+     */
+    private static List<LocalDate> requestedDates(String content, List<CoachMessage> historyAsc) {
+        LocalDate today = DateUtils.today();
+        List<LocalDate> dates = CoachDateParser.extract(content, today);
+        if (!dates.isEmpty()) {
+            return dates;
+        }
+        for (int i = historyAsc.size() - 1; i >= 0; i--) {
+            CoachMessage m = historyAsc.get(i);
+            if (m.getRole() == CoachMessageRole.USER) {
+                return CoachDateParser.extract(m.getContent(), today);
+            }
+        }
+        return List.of();
+    }
+
+    /**
+     * Nạp nhật ký của từng ngày được hỏi (1 query/ngày, tối đa CoachDateParser.MAX_DATES).
+     * Ngày ngoài phạm vi lịch sử của gói Free → locked, KHÔNG nạp dữ liệu (cùng giới hạn với
+     * GET /nutrition) để Coach không thành đường vòng xem lịch sử bị khóa.
+     */
+    private List<CoachContextData.RequestedDay> loadRequestedDays(UUID accountId, List<LocalDate> dates,
+                                                                 LocalDate today) {
+        if (dates.isEmpty()) {
+            return List.of();
+        }
+        int historyDays = entitlementService.limits(accountId).historyDays();
+        LocalDate oldestAllowed = historyDays > 0 ? today.minusDays(historyDays - 1L) : null;
+
+        List<CoachContextData.RequestedDay> result = new ArrayList<>();
+        for (LocalDate date : dates) {
+            if (date.isBefore(DateUtils.MIN_ALLOWED_DATE) || !date.isBefore(today)) {
+                continue; // hôm nay đã có ở mục HÔM NAY
+            }
+            if (oldestAllowed != null && date.isBefore(oldestAllowed)) {
+                result.add(new CoachContextData.RequestedDay(date, true, List.of(), MacroTotals.zero()));
+                continue;
+            }
+            List<CoachContextData.TodayMeal> meals = new ArrayList<>();
+            MacroTotals totals = MacroTotals.zero();
+            List<Meal> dayMeals = new ArrayList<>(mealRepository.findByAccountIdAndMealDate(accountId, date));
+            dayMeals.sort(java.util.Comparator.comparing(Meal::getMealType));
+            for (Meal meal : dayMeals) {
+                if (meal.getItems() == null || meal.getItems().isEmpty()) {
+                    continue;
+                }
+                MacroTotals mealTotals = sumMealItems(meal);
+                meals.add(new CoachContextData.TodayMeal(meal.getMealType(),
+                        meal.getItems().stream().map(MealItem::getName).toList(), mealTotals));
+                totals = totals.plus(mealTotals);
+            }
+            result.add(new CoachContextData.RequestedDay(date, false, meals, totals));
+        }
+        return result;
+    }
+
+    /** Gộp hồ sơ + hôm nay + 7 ngày gần nhất + ngày được hỏi + cân nặng gần đây thành context cho Gemini. */
+    private CoachContextData buildContextData(UUID accountId, List<LocalDate> requestedDates) {
         ProfileResponse profile = profileService.getProfile(accountId);
         LocalDate today = DateUtils.today();
 
@@ -266,14 +331,20 @@ public class CoachServiceImpl implements CoachService {
         LocalDate from = today.minusDays(RECENT_DAYS - 1L);
         List<Meal> rangeMeals = mealRepository.findByAccountIdAndMealDateBetween(accountId, from, today);
         Map<LocalDate, MacroTotals> byDate = new TreeMap<>();
+        Map<LocalDate, List<String>> namesByDate = new TreeMap<>();
         for (LocalDate d = from; !d.isAfter(today); d = d.plusDays(1)) {
             byDate.put(d, MacroTotals.zero());
+            namesByDate.put(d, new ArrayList<>());
         }
         for (Meal m : rangeMeals) {
             byDate.merge(m.getMealDate(), sumMealItems(m), MacroTotals::plus);
+            if (m.getItems() != null) {
+                List<String> names = namesByDate.computeIfAbsent(m.getMealDate(), d -> new ArrayList<>());
+                m.getItems().forEach(item -> names.add(item.getName()));
+            }
         }
         List<CoachContextData.DaySummary> last7 = byDate.entrySet().stream()
-                .map(e -> new CoachContextData.DaySummary(e.getKey(), e.getValue()))
+                .map(e -> new CoachContextData.DaySummary(e.getKey(), e.getValue(), namesByDate.get(e.getKey())))
                 .toList();
 
         List<WeightLog> weights = weightLogRepository.findTop5ByAccountIdOrderByLogDateDesc(accountId);
@@ -281,9 +352,10 @@ public class CoachServiceImpl implements CoachService {
                 .map(w -> new CoachContextData.WeightEntry(w.getLogDate(), w.getWeightKg()))
                 .toList();
 
-        return new CoachContextData(profile.getGender(), profile.getAge(), profile.getHeightCm(), profile.getWeightKg(),
-                profile.getGoal(), profile.getActivityLevel(), profile.getTargets(),
-                todayMeals, day.getTotals(), last7, weightEntries);
+        return new CoachContextData(today, profile.getGender(), profile.getAge(), profile.getHeightCm(),
+                profile.getWeightKg(), profile.getGoal(), profile.getActivityLevel(), profile.getTargets(),
+                todayMeals, day.getTotals(), last7, loadRequestedDays(accountId, requestedDates, today),
+                weightEntries);
     }
 
     private static MacroTotals sumMealItems(Meal meal) {

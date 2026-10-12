@@ -77,8 +77,8 @@ public class RedisKeys {
         return "ai:suggestion:" + accountId + ":" + date;
     }
 
-//    Kết quả gợi ý món — cache DÙNG CHUNG giữa mọi user (không theo accountId) theo
-//    SHA-256(model + promptHash + goal + mealType + remaining đã làm tròn bucket).
+//    Kết quả gợi ý món — cache THEO USER (gợi ý tham khảo nhật ký của chính người đó) theo
+//    SHA-256(model + promptHash + accountId + goal + mealType + remaining + nhật ký của ngày).
     public static String aiSuggestionResultKey(String hash) {
         return "ai:suggestion:result:" + hash;
     }

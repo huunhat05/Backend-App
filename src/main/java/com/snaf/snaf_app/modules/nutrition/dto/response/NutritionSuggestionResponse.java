@@ -30,6 +30,9 @@ public class NutritionSuggestionResponse {
     /** 0–3 phần tử; shape tương thích MealItemRequest để "Thêm vào nhật ký" trực tiếp. */
     private List<Item> suggestions;
 
+    /** Các bữa đã có món trong ngày — client đánh dấu chip bữa đã ghi. */
+    private List<MealType> loggedMealTypes;
+
     /** Lượt gợi ý AI còn lại hôm nay (KHÔNG trừ khi cache hit). */
     private int remainingToday;
 

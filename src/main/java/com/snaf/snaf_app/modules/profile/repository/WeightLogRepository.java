@@ -19,4 +19,10 @@ public interface WeightLogRepository extends JpaRepository<WeightLog, UUID> {
 
     /** Vài log cân nặng gần nhất — dùng cho context AI Coach (xem CoachContextBuilder). */
     List<WeightLog> findTop5ByAccountIdOrderByLogDateDesc(UUID accountId);
+
+    /** Log cân nặng trong 1 khoảng ngày — dùng cho tổng quan tháng (GET /nutrition/month). */
+    List<WeightLog> findByAccountIdAndLogDateBetween(UUID accountId, LocalDate from, LocalDate to);
+
+    /** Toàn bộ log cân nặng của account — dùng cho trang chủ (điểm, huy hiệu). */
+    List<WeightLog> findByAccountId(UUID accountId);
 }

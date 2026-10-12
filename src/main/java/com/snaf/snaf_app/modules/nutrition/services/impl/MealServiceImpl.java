@@ -7,6 +7,7 @@ import com.snaf.snaf_app.modules.nutrition.dto.request.MealScoreRequest;
 import com.snaf.snaf_app.modules.nutrition.dto.response.MealItemResponse;
 import com.snaf.snaf_app.modules.nutrition.dto.response.MealResponse;
 import com.snaf.snaf_app.modules.nutrition.dto.response.NutritionDayResponse;
+import com.snaf.snaf_app.modules.nutrition.dto.response.NutritionMonthResponse;
 import com.snaf.snaf_app.modules.nutrition.entity.Meal;
 import com.snaf.snaf_app.modules.nutrition.entity.MealItem;
 import com.snaf.snaf_app.modules.nutrition.enums.MealSource;
@@ -37,10 +38,13 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -97,6 +101,115 @@ public class MealServiceImpl implements MealService {
                 .weightKg(weightKg)
                 .meals(mealResponses)
                 .build();
+    }
+
+    /**
+     * GET /nutrition/month — 2 query (meals JOIN FETCH items + weight logs) cho cả tháng.
+     * Khác GET /nutrition: ngày ngoài phạm vi lịch sử của gói Free KHÔNG làm cả request 403
+     * mà chỉ đánh dấu locked=true (không trả dữ liệu ngày đó) để client vẫn vẽ được lịch.
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public NutritionMonthResponse getMonth(UUID accountId, String rawMonth) {
+        YearMonth month = parseMonth(rawMonth);
+        LocalDate from = month.atDay(1);
+        LocalDate to = month.atEndOfMonth();
+
+        int historyDays = entitlementService.limits(accountId).historyDays();
+        LocalDate oldestAllowed = historyDays > 0 ? DateUtils.today().minusDays(historyDays - 1L) : null;
+
+        Map<LocalDate, MacroTotals> totalsByDate = new HashMap<>();
+        Map<LocalDate, Integer> mealCountByDate = new HashMap<>();
+        for (Meal meal : mealRepository.findByAccountIdAndMealDateBetween(accountId, from, to)) {
+            if (meal.getItems().isEmpty()) {
+                continue;
+            }
+            MacroTotals mealTotals = MacroTotals.zero();
+            for (MealItem item : meal.getItems()) {
+                mealTotals = mealTotals.plus(MacroTotals.builder()
+                        .calories(item.getCalories())
+                        .proteinG(item.getProteinG())
+                        .fatG(item.getFatG())
+                        .carbsG(item.getCarbsG())
+                        .build());
+            }
+            totalsByDate.merge(meal.getMealDate(), mealTotals, MacroTotals::plus);
+            mealCountByDate.merge(meal.getMealDate(), 1, Integer::sum);
+        }
+
+        Map<LocalDate, Double> weightByDate = new HashMap<>();
+        for (WeightLog log : weightLogRepository.findByAccountIdAndLogDateBetween(accountId, from, to)) {
+            weightByDate.put(log.getLogDate(), log.getWeightKg());
+        }
+
+        List<NutritionMonthResponse.DaySummary> days = new ArrayList<>(month.lengthOfMonth());
+        MacroTotals monthTotals = MacroTotals.zero();
+        int loggedDays = 0;
+        for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
+            if (oldestAllowed != null && date.isBefore(oldestAllowed)) {
+                days.add(NutritionMonthResponse.DaySummary.builder().date(date).locked(true).build());
+                continue;
+            }
+            MacroTotals dayTotals = totalsByDate.getOrDefault(date, MacroTotals.zero());
+            int mealCount = mealCountByDate.getOrDefault(date, 0);
+            if (mealCount > 0) {
+                loggedDays++;
+                monthTotals = monthTotals.plus(dayTotals);
+            }
+            days.add(NutritionMonthResponse.DaySummary.builder()
+                    .date(date)
+                    .totals(dayTotals)
+                    .mealCount(mealCount)
+                    .weightKg(weightByDate.get(date))
+                    .locked(false)
+                    .build());
+        }
+
+        return NutritionMonthResponse.builder()
+                .month(month.toString())
+                .targets(profileService.getCurrentTargets(accountId))
+                .loggedDays(loggedDays)
+                .totals(monthTotals)
+                .average(averageOf(monthTotals, loggedDays))
+                .days(days)
+                .build();
+    }
+
+    /**
+     * Parse `month` (yyyy-MM) — sai định dạng hoặc ngoài phạm vi (trước 2020-01, sau tháng
+     * chứa "hôm nay + 1 ngày") → 400 invalid_date, cùng quy ước với param `date`.
+     */
+    private YearMonth parseMonth(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new ApiException(ErrorCode.INVALID_DATE);
+        }
+        YearMonth month;
+        try {
+            month = YearMonth.parse(raw.trim());
+        } catch (DateTimeParseException ex) {
+            throw new ApiException(ErrorCode.INVALID_DATE);
+        }
+        if (month.isBefore(YearMonth.from(DateUtils.MIN_ALLOWED_DATE))
+                || month.isAfter(YearMonth.from(DateUtils.today().plusDays(1)))) {
+            throw new ApiException(ErrorCode.INVALID_DATE);
+        }
+        return month;
+    }
+
+    private static MacroTotals averageOf(MacroTotals sum, int days) {
+        if (days <= 0) {
+            return MacroTotals.zero();
+        }
+        return MacroTotals.builder()
+                .calories(roundTo1(sum.getCalories() / days))
+                .proteinG(roundTo1(sum.getProteinG() / days))
+                .fatG(roundTo1(sum.getFatG() / days))
+                .carbsG(roundTo1(sum.getCarbsG() / days))
+                .build();
+    }
+
+    private static double roundTo1(double v) {
+        return Math.round(v * 10.0) / 10.0;
     }
 
     /**

@@ -4,6 +4,8 @@ import com.snaf.snaf_app.modules.nutrition.entity.Meal;
 import com.snaf.snaf_app.modules.nutrition.enums.MealType;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
@@ -32,4 +34,33 @@ public interface MealRepository extends JpaRepository<Meal, UUID> {
     /** Dùng cho AI Coach — tổng hợp 7 ngày gần nhất (xem CoachContextBuilder). */
     @EntityGraph(attributePaths = "items")
     List<Meal> findByAccountIdAndMealDateBetween(UUID accountId, LocalDate from, LocalDate to);
+
+    /** 1 dòng cho mỗi (ngày, loại bữa) có món — tổng macro đã cộng sẵn ở DB. */
+    interface MealAggregate {
+        LocalDate getMealDate();
+
+        MealType getMealType();
+
+        Double getCalories();
+
+        Double getProteinG();
+
+        Double getFatG();
+
+        Double getCarbsG();
+    }
+
+    /**
+     * Gộp toàn bộ nhật ký của account theo (ngày, loại bữa) — dùng cho trang chủ (điểm, chuỗi
+     * ngày, huy hiệu). INNER JOIN items nên bữa rỗng không xuất hiện.
+     */
+    @Query("""
+            select m.mealDate as mealDate, m.mealType as mealType,
+                   sum(i.calories) as calories, sum(i.proteinG) as proteinG,
+                   sum(i.fatG) as fatG, sum(i.carbsG) as carbsG
+            from Meal m join m.items i
+            where m.accountId = :accountId
+            group by m.mealDate, m.mealType
+            """)
+    List<MealAggregate> aggregateByDateAndType(@Param("accountId") UUID accountId);
 }

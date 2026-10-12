@@ -6,6 +6,7 @@ import com.snaf.snaf_app.modules.nutrition.dto.request.MealItemRequest;
 import com.snaf.snaf_app.modules.nutrition.dto.request.MealScoreRequest;
 import com.snaf.snaf_app.modules.nutrition.dto.response.MealResponse;
 import com.snaf.snaf_app.modules.nutrition.dto.response.NutritionDayResponse;
+import com.snaf.snaf_app.modules.nutrition.dto.response.NutritionMonthResponse;
 import com.snaf.snaf_app.modules.nutrition.services.MealService;
 import com.snaf.snaf_app.shared.common.dto.MealScore;
 import com.snaf.snaf_app.shared.common.response.ApiResponse;
@@ -50,6 +51,20 @@ public class MealController {
 
         return ResponseEntity.ok(ApiResponse.<NutritionDayResponse>builder()
                 .message("Lấy nhật ký dinh dưỡng trong ngày thành công.")
+                .result(result)
+                .timestamp(LocalDateTime.now())
+                .build());
+    }
+
+    /** Tổng quan dinh dưỡng theo tháng — `month` dạng yyyy-MM (parse thủ công như `date`). */
+    @GetMapping("/nutrition/month")
+    public ResponseEntity<ApiResponse<NutritionMonthResponse>> getMonth(
+            @AuthenticationPrincipal UUID accountId,
+            @RequestParam String month) {
+        NutritionMonthResponse result = mealService.getMonth(accountId, month);
+
+        return ResponseEntity.ok(ApiResponse.<NutritionMonthResponse>builder()
+                .message("Lấy tổng quan dinh dưỡng theo tháng thành công.")
                 .result(result)
                 .timestamp(LocalDateTime.now())
                 .build());

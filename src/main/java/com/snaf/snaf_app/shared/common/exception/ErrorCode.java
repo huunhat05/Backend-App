@@ -66,7 +66,18 @@ public enum ErrorCode {
     PAYMENT_METHOD_UNSUPPORTED("payment_method_unsupported", HttpStatus.BAD_REQUEST, "Phương thức thanh toán chưa được hỗ trợ"),
     CHECKOUT_RATE_LIMITED ("checkout_rate_limited", HttpStatus.TOO_MANY_REQUESTS, "Bạn đã tạo quá nhiều đơn thanh toán, vui lòng thử lại sau"),
     CHECKOUT_NOT_FOUND    ("checkout_not_found",    HttpStatus.NOT_FOUND, "Không tìm thấy đơn thanh toán"),
-    PAYMENT_NOT_CONFIGURED("payment_not_configured", HttpStatus.SERVICE_UNAVAILABLE, "Thanh toán chưa được cấu hình, vui lòng thử lại sau");
+    PAYMENT_NOT_CONFIGURED("payment_not_configured", HttpStatus.SERVICE_UNAVAILABLE, "Thanh toán chưa được cấu hình, vui lòng thử lại sau"),
+
+    // ── Admin đối soát thanh toán (/admin/payments) ─────────────────────────────
+    PAYMENT_ORDER_NOT_FOUND("payment_order_not_found", HttpStatus.NOT_FOUND, "Không tìm thấy đơn thanh toán"),
+    PAYMENT_TRANSACTION_NOT_FOUND("payment_transaction_not_found", HttpStatus.NOT_FOUND, "Không tìm thấy giao dịch"),
+    TRANSACTION_ALREADY_RESOLVED("transaction_already_resolved", HttpStatus.CONFLICT, "Giao dịch đã được xử lý"),
+    TRANSACTION_NOT_RESOLVABLE("transaction_not_resolvable", HttpStatus.CONFLICT, "Giao dịch này không cần/không thể xử lý theo cách này"),
+    ORDER_ALREADY_PAID    ("order_already_paid",    HttpStatus.CONFLICT, "Đơn đã được thanh toán trước đó"),
+    UNDERPAID_NOT_ACCEPTED("underpaid_not_accepted", HttpStatus.CONFLICT, "Số tiền giao dịch nhỏ hơn giá đơn — gửi acceptUnderpaid=true nếu vẫn muốn cấp Pro"),
+
+    // ── Admin quản lý user (/admin/users) ──────────────────────────────────────
+    CANNOT_LOCK_SELF      ("cannot_lock_self",      HttpStatus.BAD_REQUEST, "Không thể tự khóa tài khoản của chính mình");
 
 
     private final String code;

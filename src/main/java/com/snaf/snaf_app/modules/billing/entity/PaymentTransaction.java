@@ -1,5 +1,6 @@
 package com.snaf.snaf_app.modules.billing.entity;
 
+import com.snaf.snaf_app.modules.billing.enums.PaymentResolution;
 import com.snaf.snaf_app.modules.billing.enums.PaymentTransactionStatus;
 import com.snaf.snaf_app.shared.infrastructure.persistence.BaseEntity;
 import jakarta.persistence.Column;
@@ -18,7 +19,7 @@ import java.util.UUID;
 
 /**
  * Nhật ký giao dịch nhận từ webhook SePay — sepayId UNIQUE để chống xử lý trùng khi SePay retry.
- * Lưu cả raw payload để đối soát tay (giao dịch UNMATCHED/UNDERPAID).
+ * Lưu cả raw payload để đối soát tay (PaymentTransactionStatus.NEEDS_ACTION — xem AdminPaymentService).
  */
 @Entity
 @Table(name = "payment_transactions")
@@ -66,4 +67,25 @@ public class PaymentTransaction extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private PaymentTransactionStatus status;
+
+    // ── Đối soát tay (admin) — null hết khi chưa xử lý. Xem PaymentResolution. ──
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "resolution", length = 20)
+    private PaymentResolution resolution;
+
+    /** VND đã hoàn (chỉ với REFUNDED). */
+    @Column(name = "refunded_amount")
+    private Long refundedAmount;
+
+    /** Account admin đã xử lý. */
+    @Column(name = "resolved_by")
+    private UUID resolvedBy;
+
+    /** Giờ VN (giống PaymentOrder.paidAt). */
+    @Column(name = "resolved_at")
+    private LocalDateTime resolvedAt;
+
+    @Column(name = "resolution_note", length = 500)
+    private String resolutionNote;
 }

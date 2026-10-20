@@ -4,6 +4,8 @@ import com.snaf.snaf_app.modules.billing.entity.PaymentOrder;
 import com.snaf.snaf_app.modules.billing.enums.BillingCycle;
 import com.snaf.snaf_app.modules.billing.enums.PaymentOrderStatus;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -12,6 +14,8 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -21,6 +25,43 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, UUID
     Optional<PaymentOrder> findByIdAndAccountId(UUID id, UUID accountId);
 
     boolean existsByOrderCode(String orderCode);
+
+    Optional<PaymentOrder> findByOrderCode(String orderCode);
+
+    /**
+     * GET /admin/payments/orders — created_at là giờ UTC naive (BaseEntity), cận trên loại trừ.
+     * qLike rỗng = không lọc; khác rỗng → khớp mã đơn hoặc email (đã lowercase, dạng %q%).
+     */
+    @Query("""
+            select o from PaymentOrder o, com.snaf.snaf_app.modules.auth.entity.Account acc
+            where acc.id = o.accountId
+              and o.status in :statuses
+              and o.createdAt >= :from and o.createdAt < :to
+              and (:qLike = '' or upper(o.orderCode) like upper(:qLike) or lower(acc.email) like :qLike)
+            order by o.createdAt desc
+            """)
+    Page<PaymentOrder> search(@Param("statuses") Collection<PaymentOrderStatus> statuses,
+                              @Param("from") LocalDateTime from,
+                              @Param("to") LocalDateTime to,
+                              @Param("qLike") String qLike,
+                              Pageable pageable);
+
+    /**
+     * Đơn chưa PAID tạo trong [from, to) (UTC naive) — gợi ý gán cho giao dịch UNMATCHED. Đơn
+     * cùng số tiền lên đầu, rồi đơn tạo gần lúc tiền về nhất.
+     */
+    @Query("""
+            select o from PaymentOrder o
+            where o.status <> com.snaf.snaf_app.modules.billing.enums.PaymentOrderStatus.PAID
+              and o.createdAt >= :from and o.createdAt < :to
+            order by abs(o.amount - :amount) asc, o.createdAt desc
+            """)
+    List<PaymentOrder> findMatchCandidates(@Param("amount") long amount,
+                                           @Param("from") LocalDateTime from,
+                                           @Param("to") LocalDateTime to,
+                                           Pageable pageable);
+
+    List<PaymentOrder> findTop20ByAccountIdOrderByCreatedAtDesc(UUID accountId);
 
     /** Đơn PENDING còn hạn (sau mốc minExpiresAt) mới nhất của user cho 1 cycle — để tái sử dụng. */
     @Query("""

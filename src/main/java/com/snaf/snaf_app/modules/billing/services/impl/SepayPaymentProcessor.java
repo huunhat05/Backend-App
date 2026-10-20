@@ -83,7 +83,7 @@ public class SepayPaymentProcessor {
         tx.setOrderId(order.getId());
 
         if (order.getStatus() == PaymentOrderStatus.PAID) {
-            tx.setStatus(PaymentTransactionStatus.IGNORED);
+            tx.setStatus(PaymentTransactionStatus.DUPLICATE);
             log.warn("SePay {}: đơn {} đã PAID (bởi giao dịch {}), ghi nhận chuyển trùng {} VND — cần hoàn tiền tay",
                     payload.getId(), order.getOrderCode(), order.getSepayTransactionId(), amount);
             return;
@@ -97,22 +97,32 @@ public class SepayPaymentProcessor {
 
         // PENDING, hoặc EXPIRED/CANCELED nhưng tiền về muộn — user thật sự đã trả → vẫn cấp.
         PaymentOrderStatus previous = order.getStatus();
-        order.setStatus(PaymentOrderStatus.PAID);
-        order.setPaidAt(LocalDateTime.now(DateUtils.VN_ZONE));
-        order.setSepayTransactionId(payload.getId());
-        tx.setStatus(PaymentTransactionStatus.MATCHED);
-
-        String note = truncate("SePay " + nullToEmpty(payload.getReferenceCode()) + " " + order.getOrderCode(),
-                NOTE_MAX_LENGTH);
-        entitlementService.grant(order.getAccountId(), order.getDays(), SubscriptionSource.PAYMENT, note);
+        settle(order, tx, "SePay " + nullToEmpty(payload.getReferenceCode()) + " " + order.getOrderCode());
+        if (amount > order.getAmount()) {
+            tx.setStatus(PaymentTransactionStatus.OVERPAID);
+            log.warn("SePay {}: đơn {} chuyển dư {} VND — cần hoàn phần dư", payload.getId(),
+                    order.getOrderCode(), amount - order.getAmount());
+        } else {
+            tx.setStatus(PaymentTransactionStatus.MATCHED);
+        }
 
         log.info("SePay {}: đơn {} ({}) PAID {} VND (trước đó {}), cấp {} ngày Pro cho account {}",
                 payload.getId(), order.getOrderCode(), order.getCycle(), amount, previous,
                 order.getDays(), order.getAccountId());
-        if (amount > order.getAmount()) {
-            log.warn("SePay {}: đơn {} chuyển dư {} VND", payload.getId(), order.getOrderCode(),
-                    amount - order.getAmount());
-        }
+    }
+
+    /**
+     * Đơn (đã khóa FOR UPDATE, chưa PAID) → PAID gắn với giao dịch `tx` + cấp Pro. Dùng chung cho
+     * webhook và admin gán tay (AdminPaymentServiceImpl) — chạy trong transaction của caller.
+     * Không đổi tx.status: caller tự quyết (MATCHED/OVERPAID, hoặc giữ nguyên khi gán tay).
+     */
+    public void settle(PaymentOrder order, PaymentTransaction tx, String note) {
+        order.setStatus(PaymentOrderStatus.PAID);
+        order.setPaidAt(LocalDateTime.now(DateUtils.VN_ZONE));
+        order.setSepayTransactionId(tx.getSepayId());
+        tx.setOrderId(order.getId());
+        entitlementService.grant(order.getAccountId(), order.getDays(), SubscriptionSource.PAYMENT,
+                truncate(note, NOTE_MAX_LENGTH));
     }
 
     /** Tìm mã đơn theo thứ tự code → content → description; khóa đơn đầu tiên tồn tại. */

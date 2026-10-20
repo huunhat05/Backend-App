@@ -98,7 +98,10 @@ app:
     location: ${GCP_LOCATION:global}          # gemini-3.x chỉ có ở endpoint global
     model: ${GEMINI_MODEL:gemini-3.8-flash}
     max-image-bytes: 8388608   # 8MB
-    timeout-ms: 45000
+    # Mỗi lần gọi tối đa timeout-ms; lỗi mạng/timeout/429/5xx thì dựng kết nối mới gọi lại, tối đa
+    # max-attempts lần → backend chờ Gemini tối đa ~40s. App phải chờ lâu hơn (chat 60s, ảnh 75s).
+    timeout-ms: 20000
+    max-attempts: 2
     thinking-level: ${GEMINI_THINKING_LEVEL:LOW}       # LOW để phản hồi nhanh (MINIMAL/LOW/MEDIUM/HIGH)
 
     # Giá Gemini (USD / 1 triệu token) dùng để tính cost_usd snapshot cho ai_usage_logs.

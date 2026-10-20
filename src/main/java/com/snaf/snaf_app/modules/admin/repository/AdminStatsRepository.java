@@ -115,6 +115,7 @@ public class AdminStatsRepository {
     /**
      * received: tiền vào đúng tài khoản theo ngày giao dịch (giờ VN; thiếu transaction_date thì lấy
      * created_at + 7h), kể cả chưa khớp đơn — trừ giao dịch admin đánh dấu DISMISSED (không liên quan app).
+     * Riêng OVERPAID bị DISMISSED (admin giữ phần dư, không hoàn) vẫn tính đủ vì tiền đơn đã là doanh thu.
      * refunded: tiền admin đã hoàn, theo ngày ghi nhận hoàn (resolved_at, giờ VN).
      */
     public record CashTotals(long received, long refunded) {
@@ -124,7 +125,8 @@ public class AdminStatsRepository {
         return jdbc.queryForObject("""
                 SELECT
                     (SELECT COALESCE(SUM(amount), 0) FROM payment_transactions
-                     WHERE status <> 'IGNORED' AND resolution IS DISTINCT FROM 'DISMISSED'
+                     WHERE status <> 'IGNORED'
+                       AND (resolution IS DISTINCT FROM 'DISMISSED' OR status = 'OVERPAID')
                        AND COALESCE(transaction_date, created_at + INTERVAL '7 hours') >= :from
                        AND COALESCE(transaction_date, created_at + INTERVAL '7 hours') < :to) AS received,
                     (SELECT COALESCE(SUM(refunded_amount), 0) FROM payment_transactions

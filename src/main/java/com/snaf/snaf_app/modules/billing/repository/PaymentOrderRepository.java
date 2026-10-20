@@ -30,14 +30,15 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, UUID
 
     /**
      * GET /admin/payments/orders — created_at là giờ UTC naive (BaseEntity), cận trên loại trừ.
-     * qLike rỗng = không lọc; khác rỗng → khớp mã đơn hoặc email (đã lowercase, dạng %q%).
+     * qLike rỗng = không lọc; khác rỗng → khớp mã đơn, email hoặc họ tên (đã lowercase, dạng %q%).
      */
     @Query("""
             select o from PaymentOrder o, com.snaf.snaf_app.modules.auth.entity.Account acc
             where acc.id = o.accountId
               and o.status in :statuses
               and o.createdAt >= :from and o.createdAt < :to
-              and (:qLike = '' or upper(o.orderCode) like upper(:qLike) or lower(acc.email) like :qLike)
+              and (:qLike = '' or upper(o.orderCode) like upper(:qLike) or lower(acc.email) like :qLike
+                   or lower(acc.fullName) like :qLike)
             order by o.createdAt desc
             """)
     Page<PaymentOrder> search(@Param("statuses") Collection<PaymentOrderStatus> statuses,

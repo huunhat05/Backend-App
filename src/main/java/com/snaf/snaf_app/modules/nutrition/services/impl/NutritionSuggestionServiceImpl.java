@@ -376,7 +376,7 @@ public class NutritionSuggestionServiceImpl implements NutritionSuggestionServic
         aiUsageRecordService.record(AiUsageRecordCommand.builder()
                 .accountId(accountId)
                 .feature(AiUsageFeature.MEAL_SUGGESTION)
-                .model(geminiClient.model())
+                .model(callResult.modelOr(geminiClient.model()))
                 .status(status)
                 .promptTokens(callResult.promptTokens())
                 .cachedTokens(callResult.cachedTokens())

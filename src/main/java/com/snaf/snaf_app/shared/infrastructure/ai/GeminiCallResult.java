@@ -9,6 +9,18 @@ import com.snaf.snaf_app.shared.common.exception.ErrorCode;
  * Dùng chung cho FOOD_ANALYSIS, MEAL_SUGGESTION, COACH_CHAT (xem GeminiClient).
  */
 public record GeminiCallResult(String text, int promptTokens, int cachedTokens, int outputTokens,
-                                int thinkingTokens, int totalTokens, Integer latencyMs, ErrorCode failure) {
+                                int thinkingTokens, int totalTokens, Integer latencyMs, ErrorCode failure,
+                                String model) {
     public static final GeminiCallResult EMPTY = new GeminiCallResult(null, 0, 0, 0, 0, 0, null, null);
+
+    /** Không rõ model đã trả lời (vd chưa gọi được) — caller ghi theo model cấu hình. */
+    public GeminiCallResult(String text, int promptTokens, int cachedTokens, int outputTokens,
+                            int thinkingTokens, int totalTokens, Integer latencyMs, ErrorCode failure) {
+        this(text, promptTokens, cachedTokens, outputTokens, thinkingTokens, totalTokens, latencyMs, failure, null);
+    }
+
+    /** Model thực sự xử lý lần gọi (chính hoặc dự phòng), null → {@code defaultModel}. */
+    public String modelOr(String defaultModel) {
+        return model != null ? model : defaultModel;
+    }
 }

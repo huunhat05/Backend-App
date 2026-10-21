@@ -18,6 +18,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -45,77 +46,136 @@ public class GeminiClient {
     @Value("${app.gemini.model:gemini-3.8-flash}")
     private String model;
 
+    /**
+     * Model Gemini dự phòng — bước 2 của chuỗi (trước DeepSeek). Gemini 3.x dùng quota chia sẻ toàn cầu:
+     * lúc model chính quá tải (429/treo) gọi lại chính nó thường vẫn lỗi, model khác có tài
+     * nguyên riêng. Để trống = không dùng.
+     */
+    @Value("${app.gemini.fallback-model:}")
+    private String fallbackModel;
+
     /** Trần thời gian cho MỖI lần gọi (gồm cả lấy token, gửi, chờ trả lời). */
-    @Value("${app.gemini.timeout-ms:20000}")
+    @Value("${app.gemini.timeout-ms:15000}")
     private int timeoutMs;
 
-    /** Số lần gọi tối đa (lần đầu + gọi lại khi lỗi tạm thời). */
-    @Value("${app.gemini.max-attempts:2}")
+    /** Số bước tối đa của chuỗi dự phòng (xem attemptPlan). */
+    @Value("${app.gemini.max-attempts:3}")
     private int maxAttempts;
 
     @Value("${app.gemini.thinking-level:LOW}")
     private String thinkingLevelConfig;
 
+    private final DeepSeekClient deepSeekClient;
+
     private volatile Client client;
+
+    public GeminiClient(DeepSeekClient deepSeekClient) {
+        this.deepSeekClient = deepSeekClient;
+    }
 
     public String model() {
         return model;
     }
 
     /**
-     * Gọi generateContent với 1 hoặc nhiều Content (multi-turn — xem AI Coach). Không bao giờ
-     * ném exception ra ngoài (xem {@link GeminiCallResult}) — caller ghi usage rồi mới quyết
-     * định ném ApiException lên trên.
+     * Gọi lần lượt theo chuỗi dự phòng (xem {@link #attemptPlan}): Gemini chính → Gemini
+     * fallback-model → DeepSeek (nếu có API key), mỗi bước tối đa timeout-ms. Bước nào lỗi (timeout, 429,
+     * 5xx, lỗi mạng...) thì chuyển bước sau; Gemini trả rỗng (safety filter) thì dừng vì đổi model
+     * cũng không giúp. Không bao giờ ném exception ra ngoài (xem {@link GeminiCallResult}) — caller
+     * ghi usage rồi mới quyết định ném ApiException lên trên.
      */
     public GeminiCallResult generate(String systemPrompt, List<Content> contents, GeminiOptions options) {
         long startedAt = System.currentTimeMillis();
         GenerateContentConfig config = buildConfig(systemPrompt, options);
+        List<String> plan = attemptPlan(options.maxAttempts() != null
+                ? Math.max(1, options.maxAttempts()) : this.maxAttempts);
 
-        // Thỉnh thoảng 1 request treo (đo thực tế: token y hệt lần nhanh nhưng mất 40-55s), lần gọi
-        // lại thường xong trong 3-5s → mỗi lần chỉ chờ timeout-ms, lỗi tạm thời thì dựng client mới
-        // (kết nối mới) rồi gọi lại, thay vì để SDK tự retry ngầm trên kết nối cũ.
-        for (int attempt = 1; ; attempt++) {
+        for (int i = 0; ; i++) {
+            String attemptModel = plan.get(i);
+            int attempt = i + 1;
+            boolean last = attempt == plan.size();
+
+            if (attemptModel.equals(deepSeekClient.model()) && deepSeekClient.isAvailable()) {
+                GeminiCallResult r = deepSeekClient.generate(systemPrompt, contents, options);
+                if (r.failure() == null || last) {
+                    return withTotalLatency(r, startedAt);
+                }
+                log.warn("DeepSeek lỗi lần {}/{} sau {}ms, chuyển sang {}",
+                        attempt, plan.size(), r.latencyMs(), plan.get(i + 1));
+                continue;
+            }
+
             Client c;
             try {
                 c = client();
             } catch (ApiException ex) {
                 // vd AI_NOT_CONFIGURED — chưa gọi được Gemini nên không có usage.
                 return new GeminiCallResult(null, 0, 0, 0, 0, 0,
-                        (int) (System.currentTimeMillis() - startedAt), ex.getErrorCode());
+                        (int) (System.currentTimeMillis() - startedAt), ex.getErrorCode(), attemptModel);
             }
             long attemptStartedAt = System.currentTimeMillis();
             try {
-                GenerateContentResponse response = c.models.generateContent(model, contents, config);
+                GenerateContentResponse response = c.models.generateContent(attemptModel, contents, config);
                 int latencyMs = (int) (System.currentTimeMillis() - startedAt);
                 if (latencyMs >= SLOW_CALL_MS) {
-                    log.warn("Gọi Gemini chậm: tổng={}ms (lần {}, lần này={}ms)",
-                            latencyMs, attempt, System.currentTimeMillis() - attemptStartedAt);
+                    log.warn("Gọi AI chậm: tổng={}ms (lần {}, model={}, lần này={}ms)",
+                            latencyMs, attempt, attemptModel, System.currentTimeMillis() - attemptStartedAt);
                 }
                 int[] usage = extractUsage(response);
                 String text = response.text();
                 if (!StringUtils.hasText(text)) {
                     log.warn("Gemini trả về rỗng (có thể bị chặn bởi safety filter)");
                     return new GeminiCallResult(null, usage[0], usage[1], usage[2], usage[3], usage[4],
-                            latencyMs, ErrorCode.AI_ANALYSIS_FAILED);
+                            latencyMs, ErrorCode.AI_ANALYSIS_FAILED, attemptModel);
                 }
-                return new GeminiCallResult(text, usage[0], usage[1], usage[2], usage[3], usage[4], latencyMs, null);
+                return new GeminiCallResult(text, usage[0], usage[1], usage[2], usage[3], usage[4], latencyMs, null,
+                        attemptModel);
             } catch (Exception ex) {
                 // Ghi cả chuỗi nguyên nhân + stack trace: GenAiIOException chỉ bọc lỗi thật bên trong
                 // (timeout, kết nối bị đóng, lỗi lấy token...), ex.toString() không cho thấy.
                 long now = System.currentTimeMillis();
-                boolean retry = attempt < maxAttempts && isTransient(ex);
-                if (retry) {
-                    log.warn("Gọi Gemini lỗi lần {}/{} sau {}ms, dựng kết nối mới và gọi lại: {}",
-                            attempt, maxAttempts, now - attemptStartedAt, causeChain(ex), ex);
-                    resetClient(c);
+                if (!last) {
+                    log.warn("Gọi Gemini ({}) lỗi lần {}/{} sau {}ms, chuyển sang {}: {}",
+                            attemptModel, attempt, plan.size(), now - attemptStartedAt, plan.get(i + 1),
+                            causeChain(ex), ex);
+                    if (isTransient(ex)) {
+                        resetClient(c); // kết nối mới cho lần gọi Gemini sau
+                    }
                     continue;
                 }
-                log.error("Gọi Gemini thất bại lần {}/{} sau {}ms (tổng {}ms): {}",
-                        attempt, maxAttempts, now - attemptStartedAt, now - startedAt, causeChain(ex), ex);
+                log.error("Gọi Gemini ({}) thất bại lần {}/{} sau {}ms (tổng {}ms): {}",
+                        attemptModel, attempt, plan.size(), now - attemptStartedAt, now - startedAt,
+                        causeChain(ex), ex);
                 return new GeminiCallResult(null, 0, 0, 0, 0, 0,
-                        (int) (now - startedAt), ErrorCode.AI_ANALYSIS_FAILED);
+                        (int) (now - startedAt), ErrorCode.AI_ANALYSIS_FAILED, attemptModel);
             }
         }
+    }
+
+    /**
+     * Thứ tự model, cắt theo maxAttempts: [Gemini chính, Gemini fallback-model (nếu có), DeepSeek
+     * (nếu có key)]. Không cấu hình dự phòng nào → gọi lại model chính như cũ.
+     */
+    List<String> attemptPlan(int maxAttempts) {
+        List<String> plan = new ArrayList<>();
+        plan.add(model);
+        if (StringUtils.hasText(fallbackModel)) {
+            plan.add(fallbackModel);
+        }
+        if (deepSeekClient.isAvailable()) {
+            plan.add(deepSeekClient.model());
+        }
+        while (plan.size() == 1 && plan.size() < maxAttempts) {
+            plan.add(model);
+        }
+        return List.copyOf(plan.subList(0, Math.min(maxAttempts, plan.size())));
+    }
+
+    /** latencyMs của kết quả = tổng thời gian cả chuỗi (giống các bước Gemini). */
+    private static GeminiCallResult withTotalLatency(GeminiCallResult r, long startedAt) {
+        return new GeminiCallResult(r.text(), r.promptTokens(), r.cachedTokens(), r.outputTokens(),
+                r.thinkingTokens(), r.totalTokens(), (int) (System.currentTimeMillis() - startedAt),
+                r.failure(), r.model());
     }
 
     private GenerateContentConfig buildConfig(String systemPrompt, GeminiOptions options) {

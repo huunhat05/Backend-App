@@ -29,7 +29,7 @@ public class AiUsageRecordServiceImpl implements AiUsageRecordService {
     @Async
     public void record(AiUsageRecordCommand command) {
         try {
-            BigDecimal costUsd = pricingConfig.computeCostUsd(
+            BigDecimal costUsd = pricingConfig.computeCostUsd(command.model(),
                     command.promptTokens(), command.cachedTokens(), command.outputTokens(), command.thinkingTokens());
 
             AiUsageLog entity = AiUsageLog.builder()

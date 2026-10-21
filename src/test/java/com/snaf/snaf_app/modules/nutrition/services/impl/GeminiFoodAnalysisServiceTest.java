@@ -9,6 +9,11 @@ import com.snaf.snaf_app.modules.profile.dto.response.ProfileResponse;
 import com.snaf.snaf_app.modules.profile.services.ProfileService;
 import com.snaf.snaf_app.shared.common.dto.TargetsResponse;
 import com.snaf.snaf_app.shared.common.enums.Goal;
+import com.snaf.snaf_app.modules.aiusage.dto.AiUsageRecordCommand;
+import com.snaf.snaf_app.modules.aiusage.enums.AiUsageStatus;
+import com.snaf.snaf_app.shared.common.exception.ApiException;
+import com.snaf.snaf_app.shared.common.exception.ErrorCode;
+import com.snaf.snaf_app.shared.infrastructure.ai.ClaudeClient;
 import com.snaf.snaf_app.shared.infrastructure.ai.GeminiCallResult;
 import com.snaf.snaf_app.shared.infrastructure.ai.GeminiClient;
 import com.snaf.snaf_app.shared.infrastructure.ai.GeminiOptions;
@@ -19,6 +24,7 @@ import com.snaf.snaf_app.shared.infrastructure.storage.ImageStorageService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
@@ -30,9 +36,14 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -45,6 +56,7 @@ class GeminiFoodAnalysisServiceTest {
     @Mock private ImageStorageService imageStorageService;
     @Mock private AiUsageRecordService aiUsageRecordService;
     @Mock private GeminiClient geminiClient;
+    @Mock private ClaudeClient claudeClient;
     @Mock private ProfileService profileService;
     @Mock private EntitlementService entitlementService;
 
@@ -63,7 +75,7 @@ class GeminiFoodAnalysisServiceTest {
         aiDailyQuota = new AiDailyQuota(dailyRedis);
 
         service = new GeminiFoodAnalysisService(objectMapper, cacheRedis, imageStorageService,
-                aiUsageRecordService, geminiClient, aiDailyQuota, profileService, entitlementService);
+                aiUsageRecordService, geminiClient, claudeClient, aiDailyQuota, profileService, entitlementService);
         lenient().when(entitlementService.limits(any())).thenReturn(new PlanLimits(30, 20, 20, 0, 0));
         ReflectionTestUtils.setField(service, "maxImageBytes", 8_388_608L);
 
@@ -180,5 +192,86 @@ class GeminiFoodAnalysisServiceTest {
         FoodAnalysisResponse result = service.analyze(ACCOUNT_ID, image(), null, MealType.DINNER);
 
         assertThat(result.getFlags()).isEmpty();
+    }
+
+    // ── Claude dự phòng khi Gemini lỗi ───────────────────────────────────────
+
+    private static final GeminiCallResult GEMINI_FAILED =
+            new GeminiCallResult(null, 0, 0, 0, 0, 0, 20_000, ErrorCode.AI_ANALYSIS_FAILED);
+
+    private static final String PHO_JSON = """
+            {"food": true, "description": "Phở bò",
+             "items": [{"name": "Phở bò", "quantity": 1, "unit": "tô", "calories": 450, "proteinG": 25, "fatG": 12, "carbsG": 60}],
+             "flags": [], "comment": "c"}
+            """;
+
+    @Test
+    void fallsBackToClaudeWhenGeminiFailsAndLogsBothModels() {
+        when(claudeClient.isAvailable()).thenReturn(true);
+        when(claudeClient.model()).thenReturn("claude-haiku-5-5");
+        when(geminiClient.generate(any(), anyList(), any(GeminiOptions.class))).thenReturn(GEMINI_FAILED);
+        when(claudeClient.generateFromImage(anyString(), any(), anyString(), anyString()))
+                .thenReturn(new GeminiCallResult(PHO_JSON, 5000, 0, 400, 0, 5400, 3000, null));
+        when(profileService.getCurrentTargets(ACCOUNT_ID)).thenReturn(null);
+
+        FoodAnalysisResponse result = service.analyze(ACCOUNT_ID, image(), null, MealType.LUNCH);
+
+        assertThat(result.isFood()).isTrue();
+        assertThat(result.getItems()).hasSize(1);
+
+        // Claude là lớp cuối: chuỗi Gemini/DeepSeek trong GeminiClient chạy đủ trước (không ép 1 lần).
+        ArgumentCaptor<GeminiOptions> options = ArgumentCaptor.forClass(GeminiOptions.class);
+        verify(geminiClient).generate(any(), anyList(), options.capture());
+        assertThat(options.getValue().maxAttempts()).isNull();
+
+        ArgumentCaptor<AiUsageRecordCommand> usage = ArgumentCaptor.forClass(AiUsageRecordCommand.class);
+        verify(aiUsageRecordService, times(2)).record(usage.capture());
+        assertThat(usage.getAllValues().get(0).model()).isEqualTo("gemini-3.8-flash");
+        assertThat(usage.getAllValues().get(0).status()).isEqualTo(AiUsageStatus.FAILED);
+        assertThat(usage.getAllValues().get(1).model()).isEqualTo("claude-haiku-5-5");
+        assertThat(usage.getAllValues().get(1).status()).isEqualTo(AiUsageStatus.SUCCESS);
+    }
+
+    @Test
+    void throwsWhenGeminiAndClaudeBothFail() {
+        when(claudeClient.isAvailable()).thenReturn(true);
+        when(claudeClient.model()).thenReturn("claude-haiku-5-5");
+        when(geminiClient.generate(any(), anyList(), any(GeminiOptions.class))).thenReturn(GEMINI_FAILED);
+        when(claudeClient.generateFromImage(anyString(), any(), anyString(), anyString()))
+                .thenReturn(new GeminiCallResult(null, 0, 0, 0, 0, 0, 20_000, ErrorCode.AI_ANALYSIS_FAILED));
+
+        assertThatThrownBy(() -> service.analyze(ACCOUNT_ID, image(), null, MealType.LUNCH))
+                .isInstanceOf(ApiException.class);
+        verify(aiUsageRecordService, times(2)).record(any());
+    }
+
+    @Test
+    void noFallbackWhenClaudeUnavailable() {
+        when(claudeClient.isAvailable()).thenReturn(false);
+        when(geminiClient.generate(any(), anyList(), any(GeminiOptions.class))).thenReturn(GEMINI_FAILED);
+
+        assertThatThrownBy(() -> service.analyze(ACCOUNT_ID, image(), null, MealType.LUNCH))
+                .isInstanceOf(ApiException.class);
+
+        ArgumentCaptor<GeminiOptions> options = ArgumentCaptor.forClass(GeminiOptions.class);
+        verify(geminiClient).generate(any(), anyList(), options.capture());
+        assertThat(options.getValue().maxAttempts()).isNull(); // theo app.gemini.max-attempts
+        verify(claudeClient, never()).generateFromImage(any(), any(), any(), any());
+    }
+
+    @Test
+    void doesNotCacheResultFromGeminiFallbackModel() {
+        when(geminiClient.generate(any(), anyList(), any(GeminiOptions.class)))
+                .thenReturn(new GeminiCallResult(PHO_JSON, 100, 0, 50, 0, 150, 500, null, "gemini-3.7-flash"));
+        when(profileService.getCurrentTargets(ACCOUNT_ID)).thenReturn(null);
+
+        service.analyze(ACCOUNT_ID, image(), null, MealType.LUNCH);
+        service.analyze(ACCOUNT_ID, image(), null, MealType.LUNCH);
+
+        // Cùng ảnh nhưng lần 1 do model dự phòng trả lời → không cache, lần 2 gọi lại model.
+        verify(geminiClient, times(2)).generate(any(), anyList(), any(GeminiOptions.class));
+        ArgumentCaptor<AiUsageRecordCommand> usage = ArgumentCaptor.forClass(AiUsageRecordCommand.class);
+        verify(aiUsageRecordService, times(2)).record(usage.capture());
+        assertThat(usage.getAllValues()).allSatisfy(u -> assertThat(u.model()).isEqualTo("gemini-3.7-flash"));
     }
 }

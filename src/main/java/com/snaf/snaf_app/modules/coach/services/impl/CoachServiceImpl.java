@@ -232,7 +232,7 @@ public class CoachServiceImpl implements CoachService {
         aiUsageRecordService.record(AiUsageRecordCommand.builder()
                 .accountId(accountId)
                 .feature(AiUsageFeature.COACH_CHAT)
-                .model(geminiClient.model())
+                .model(callResult.modelOr(geminiClient.model()))
                 .status(status)
                 .promptTokens(callResult.promptTokens())
                 .cachedTokens(callResult.cachedTokens())

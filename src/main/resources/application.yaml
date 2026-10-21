@@ -97,11 +97,16 @@ app:
     project-id: ${GCP_PROJECT_ID:}
     location: ${GCP_LOCATION:global}          # gemini-3.x chỉ có ở endpoint global
     model: ${GEMINI_MODEL:gemini-3.8-flash}
+    # Chuỗi dự phòng (GeminiClient, áp dụng cho phân tích ảnh, gợi ý món, AI Coach):
+    #   model (Gemini chính) → fallback-model → DeepSeek (app.deepseek, nếu có API key).
+    # Bước nào lỗi (timeout/429/5xx/mạng) thì chuyển bước sau. Quota Gemini 3.x chia sẻ toàn cầu:
+    # model chính quá tải thì gọi lại chính nó thường vẫn lỗi. Để trống fallback-model = bỏ bước 2.
+    fallback-model: ${GEMINI_FALLBACK_MODEL:gemini-3.7-flash}
     max-image-bytes: 8388608   # 8MB
-    # Mỗi lần gọi tối đa timeout-ms; lỗi mạng/timeout/429/5xx thì dựng kết nối mới gọi lại, tối đa
-    # max-attempts lần → backend chờ Gemini tối đa ~40s. App phải chờ lâu hơn (chat 60s, ảnh 75s).
-    timeout-ms: 20000
-    max-attempts: 2
+    # Mỗi bước tối đa timeout-ms, tối đa max-attempts bước → chờ tối đa ~45s (3 × 15s). App phải
+    # chờ lâu hơn: chat 60s, ảnh 75s (ảnh còn chờ upload R2 ≤ 8s, Claude nếu bật thêm 15s).
+    timeout-ms: 15000
+    max-attempts: 3
     thinking-level: ${GEMINI_THINKING_LEVEL:LOW}       # LOW để phản hồi nhanh (MINIMAL/LOW/MEDIUM/HIGH)
 
     # Giá Gemini (USD / 1 triệu token) dùng để tính cost_usd snapshot cho ai_usage_logs.
@@ -113,6 +118,46 @@ app:
       cached-input-per-million: ${GEMINI_PRICE_CACHED_INPUT:0.07}
       output-per-million: ${GEMINI_PRICE_OUTPUT:3.75}
       usd-to-vnd: ${USD_TO_VND:26000}
+    # Giá model dự phòng (fallback-model). CHƯA đối chiếu giá gemini-3.7-flash — mặc định tạm bằng
+    # giá model chính; điền GEMINI_FALLBACK_PRICE_* trong .env theo trang giá Vertex AI.
+    fallback-pricing:
+      input-per-million: ${GEMINI_FALLBACK_PRICE_INPUT:${GEMINI_PRICE_INPUT:0.75}}
+      cached-input-per-million: ${GEMINI_FALLBACK_PRICE_CACHED_INPUT:${GEMINI_PRICE_CACHED_INPUT:0.07}}
+      output-per-million: ${GEMINI_FALLBACK_PRICE_OUTPUT:${GEMINI_PRICE_OUTPUT:3.75}}
+
+  # DeepSeek (API kiểu OpenAI) — bước 3 (cuối) của chuỗi dự phòng, sau Gemini fallback-model. deepseek-flash đọc được ảnh,
+  # trả JSON. API key KHÔNG ghi vào file này: đặt DEEPSEEK_API_KEY trong setup/.env (trống = bỏ qua
+  # bước DeepSeek). reasoning-effort low/high/max — low cho nhanh.
+  deepseek:
+    api-key: ${DEEPSEEK_API_KEY:}
+    base-url: ${DEEPSEEK_BASE_URL:https://api.deepseek.com}
+    model: ${DEEPSEEK_MODEL:deepseek-flash}
+    reasoning-effort: ${DEEPSEEK_REASONING_EFFORT:low}
+    timeout-ms: 15000
+    # Giá deepseek-flash (USD / 1 triệu token, trang Models & Pricing 21/10/2026). Giờ thấp điểm
+    # rẻ một nửa; mặc định dùng giá GIỜ CAO ĐIỂM để cost_usd không bị thấp hơn thực tế.
+    pricing:
+      input-per-million: ${DEEPSEEK_PRICE_INPUT:0.30}
+      cached-input-per-million: ${DEEPSEEK_PRICE_CACHED_INPUT:0.006}
+      output-per-million: ${DEEPSEEK_PRICE_OUTPUT:1.20}
+
+  # Claude trên Vertex AI — model DỰ PHÒNG cho phân tích ảnh khi Gemini timeout/429/5xx (xem
+  # ClaudeClient). Dùng chung project + service account của Gemini (app.gemini.project-id, ADC).
+  # Claude là lớp CUỐI (sau cả chuỗi Gemini/DeepSeek): tối đa 45s + 15s + 8s upload < 75s app.
+  # Cần bật model trên Model Garden (đã Agree điều khoản Anthropic) VÀ có quota
+  # global_online_prediction_requests_per_base_model cho anthropic-claude-haiku (mặc định 0, đang
+  # xin tăng) → TẮT mặc định; bật CLAUDE_ENABLED=true khi quota được duyệt.
+  claude:
+    enabled: ${CLAUDE_ENABLED:false}
+    location: ${CLAUDE_LOCATION:global}
+    model: ${CLAUDE_MODEL:claude-haiku-5-5}
+    timeout-ms: 15000
+    max-output-tokens: 2000
+    # Giá Claude Haiku 5.5 vùng global (USD / 1 triệu token, theo trang Marketplace 21/10/2026).
+    pricing:
+      input-per-million: ${CLAUDE_PRICE_INPUT:0.10}
+      cached-input-per-million: ${CLAUDE_PRICE_CACHED_INPUT:0.01}
+      output-per-million: ${CLAUDE_PRICE_OUTPUT:0.50}
 
   # Giới hạn theo gói (Free/Pro) — đọc ở PlanLimitsConfig. Hạn mức AI tính theo account/ngày
   # (giờ VN): photo-analysis = /meals/analyze, suggestion = /nutrition/suggestions (cache miss),

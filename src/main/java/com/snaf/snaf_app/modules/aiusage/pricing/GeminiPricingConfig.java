@@ -34,16 +34,69 @@ public class GeminiPricingConfig {
     @Value("${app.gemini.pricing.usd-to-vnd}")
     private BigDecimal usdToVnd;
 
+    // Gemini dự phòng (app.gemini.fallback-model, bước 2 của chuỗi) — giá riêng nếu khác model chính.
+    @Value("${app.gemini.fallback-model:}")
+    private String fallbackModel;
+
+    @Value("${app.gemini.fallback-pricing.input-per-million}")
+    private BigDecimal fallbackInputPerMillion;
+
+    @Value("${app.gemini.fallback-pricing.cached-input-per-million}")
+    private BigDecimal fallbackCachedInputPerMillion;
+
+    @Value("${app.gemini.fallback-pricing.output-per-million}")
+    private BigDecimal fallbackOutputPerMillion;
+
+    // DeepSeek (bước dự phòng cuối, xem DeepSeekClient) — mặc định lấy giá GIỜ CAO ĐIỂM (cao hơn).
+    @Value("${app.deepseek.pricing.input-per-million:0.30}")
+    private BigDecimal deepSeekInputPerMillion;
+
+    @Value("${app.deepseek.pricing.cached-input-per-million:0.006}")
+    private BigDecimal deepSeekCachedInputPerMillion;
+
+    @Value("${app.deepseek.pricing.output-per-million:1.20}")
+    private BigDecimal deepSeekOutputPerMillion;
+
+    // Claude (model dự phòng, xem ClaudeClient) — giá Vertex AI vùng global.
+    @Value("${app.claude.pricing.input-per-million:0.10}")
+    private BigDecimal claudeInputPerMillion;
+
+    @Value("${app.claude.pricing.cached-input-per-million:0.01}")
+    private BigDecimal claudeCachedInputPerMillion;
+
+    @Value("${app.claude.pricing.output-per-million:0.50}")
+    private BigDecimal claudeOutputPerMillion;
+
     /**
      * cost = ((prompt - cached) * inputPrice + cached * cachedInputPrice
      *          + (output + thinking) * outputPrice) / 1_000_000
      * Thinking token tính giá như output token (Google gộp chung billing "output").
+     * Chọn bảng giá theo model: "claude-*" → Claude, "deepseek-*" → DeepSeek, đúng fallback-model → Gemini dự phòng,
+     * còn lại → Gemini chính.
      */
-    public BigDecimal computeCostUsd(int promptTokens, int cachedTokens, int outputTokens, int thinkingTokens) {
+    public BigDecimal computeCostUsd(String model, int promptTokens, int cachedTokens, int outputTokens,
+                                     int thinkingTokens) {
+        BigDecimal input = inputPerMillion;
+        BigDecimal cachedInput = cachedInputPerMillion;
+        BigDecimal output = outputPerMillion;
+        if (model != null && model.startsWith("claude")) {
+            input = claudeInputPerMillion;
+            cachedInput = claudeCachedInputPerMillion;
+            output = claudeOutputPerMillion;
+        } else if (model != null && model.startsWith("deepseek")) {
+            input = deepSeekInputPerMillion;
+            cachedInput = deepSeekCachedInputPerMillion;
+            output = deepSeekOutputPerMillion;
+        } else if (model != null && model.equals(fallbackModel)) {
+            input = fallbackInputPerMillion;
+            cachedInput = fallbackCachedInputPerMillion;
+            output = fallbackOutputPerMillion;
+        }
+
         int uncachedPrompt = Math.max(promptTokens - cachedTokens, 0);
-        BigDecimal promptCost = BigDecimal.valueOf(uncachedPrompt).multiply(inputPerMillion);
-        BigDecimal cachedCost = BigDecimal.valueOf(cachedTokens).multiply(cachedInputPerMillion);
-        BigDecimal outputCost = BigDecimal.valueOf((long) outputTokens + thinkingTokens).multiply(outputPerMillion);
+        BigDecimal promptCost = BigDecimal.valueOf(uncachedPrompt).multiply(input);
+        BigDecimal cachedCost = BigDecimal.valueOf(cachedTokens).multiply(cachedInput);
+        BigDecimal outputCost = BigDecimal.valueOf((long) outputTokens + thinkingTokens).multiply(output);
 
         return promptCost.add(cachedCost).add(outputCost)
                 .divide(ONE_MILLION, COST_SCALE, RoundingMode.HALF_UP);

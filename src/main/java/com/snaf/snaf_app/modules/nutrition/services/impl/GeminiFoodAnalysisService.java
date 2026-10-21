@@ -20,6 +20,7 @@ import com.snaf.snaf_app.shared.common.exception.ApiException;
 import com.snaf.snaf_app.shared.common.exception.ErrorCode;
 import com.snaf.snaf_app.shared.common.nutrition.MealScoreCalculator;
 import com.snaf.snaf_app.shared.common.util.DateUtils;
+import com.snaf.snaf_app.shared.infrastructure.ai.ClaudeClient;
 import com.snaf.snaf_app.shared.infrastructure.ai.GeminiCallResult;
 import com.snaf.snaf_app.shared.infrastructure.ai.GeminiClient;
 import com.snaf.snaf_app.shared.infrastructure.ai.GeminiOptions;
@@ -46,7 +47,14 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static com.snaf.snaf_app.shared.infrastructure.ai.GeminiTextUtils.sha256Hex;
 import static com.snaf.snaf_app.shared.infrastructure.ai.GeminiTextUtils.stripCodeFence;
@@ -112,6 +120,22 @@ public class GeminiFoodAnalysisService implements FoodAnalysisService {
 
     private static final String USER_PROMPT = "Phân tích món ăn trong ảnh này.";
 
+    /**
+     * Pool riêng cho upload R2: ForkJoin commonPool chỉ có (số CPU - 1) thread — container 2 CPU
+     * còn 1 thread, upload của các request xếp hàng sau 1 lần R2 treo. Thread daemon nên không
+     * chặn tắt app. Hàng đợi GIỚI HẠN: R2 sập lâu thì mỗi task chờ giữ cả ảnh (tới 8MB) trong RAM —
+     * đầy thì từ chối (xem submitUpload: trả kết quả không kèm ảnh) thay vì phình bộ nhớ.
+     */
+    private static final ExecutorService UPLOAD_EXECUTOR = new ThreadPoolExecutor(4, 4, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(32), r -> {
+                Thread t = new Thread(r, "r2-upload");
+                t.setDaemon(true);
+                return t;
+            }, new ThreadPoolExecutor.AbortPolicy());
+
+    /** Chờ thêm tối đa sau khi Gemini xong; quá thì trả kết quả không có ảnh. */
+    private static final Duration UPLOAD_WAIT = Duration.ofSeconds(8);
+
     private static final int MAX_NOTE_LENGTH = 200;
     private static final int MAX_COMMENT_LENGTH = 120;
 
@@ -120,6 +144,7 @@ public class GeminiFoodAnalysisService implements FoodAnalysisService {
     private final ImageStorageService imageStorageService;
     private final AiUsageRecordService aiUsageRecordService;
     private final GeminiClient geminiClient;
+    private final ClaudeClient claudeClient;
     private final AiDailyQuota aiDailyQuota;
     private final ProfileService profileService;
     private final EntitlementService entitlementService;
@@ -132,6 +157,7 @@ public class GeminiFoodAnalysisService implements FoodAnalysisService {
                                       ImageStorageService imageStorageService,
                                       AiUsageRecordService aiUsageRecordService,
                                       GeminiClient geminiClient,
+                                      ClaudeClient claudeClient,
                                       AiDailyQuota aiDailyQuota,
                                       ProfileService profileService,
                                       EntitlementService entitlementService) {
@@ -140,6 +166,7 @@ public class GeminiFoodAnalysisService implements FoodAnalysisService {
         this.imageStorageService = imageStorageService;
         this.aiUsageRecordService = aiUsageRecordService;
         this.geminiClient = geminiClient;
+        this.claudeClient = claudeClient;
         this.aiDailyQuota = aiDailyQuota;
         this.profileService = profileService;
         this.entitlementService = entitlementService;
@@ -170,37 +197,61 @@ public class GeminiFoodAnalysisService implements FoodAnalysisService {
         // (object tạm tự bị dọn bởi lifecycle rule, không cần xóa chủ động).
         CompletableFuture<String> uploadFuture = cacheHit && !result.isFood()
                 ? CompletableFuture.completedFuture(null)
-                : CompletableFuture.supplyAsync(() -> imageStorageService.uploadTemp(accountId, bytes, mimeType));
+                : submitUpload(accountId, bytes, mimeType);
 
         if (!cacheHit) {
+            String usedModel;
             try {
                 GeminiCallResult callResult = callGemini(bytes, mimeType, userNote);
+                usedModel = callResult.modelOr(geminiClient.model());
+                // Cả chuỗi Gemini/DeepSeek đều lỗi → thử Claude (nếu bật) trong cùng request.
+                if (callResult.failure() == ErrorCode.AI_ANALYSIS_FAILED && claudeClient.isAvailable()) {
+                    recordUsage(accountId, usedModel, callResult, AiUsageStatus.FAILED, userNote != null,
+                            callResult.failure().getCode());
+                    log.warn("Gemini phân tích ảnh thất bại sau {}ms, chuyển sang {}",
+                            callResult.latencyMs(), claudeClient.model());
+                    callResult = claudeClient.generateFromImage(SYSTEM_PROMPT, bytes, mimeType, userText(userNote));
+                    usedModel = claudeClient.model();
+                }
                 if (callResult.failure() != null) {
-                    recordUsage(accountId, callResult, AiUsageStatus.FAILED, userNote != null, callResult.failure().getCode());
+                    recordUsage(accountId, usedModel, callResult, AiUsageStatus.FAILED, userNote != null,
+                            callResult.failure().getCode());
                     throw new ApiException(callResult.failure());
                 }
                 try {
                     result = parse(callResult.text());
                 } catch (ApiException ex) {
-                    recordUsage(accountId, callResult, AiUsageStatus.FAILED, userNote != null, ex.getErrorCode().getCode());
+                    recordUsage(accountId, usedModel, callResult, AiUsageStatus.FAILED, userNote != null,
+                            ex.getErrorCode().getCode());
                     throw ex;
                 }
-                recordUsage(accountId, callResult,
+                recordUsage(accountId, usedModel, callResult,
                         result.isFood() ? AiUsageStatus.SUCCESS : AiUsageStatus.NO_FOOD, userNote != null, null);
             } catch (RuntimeException ex) {
                 // Gemini/parse lỗi → hoàn lại lượt đã trừ, user không mất lượt oan.
                 aiDailyQuota.release(dailyKey(accountId));
                 throw ex;
             }
-            writeCache(cacheKey, result);
+            // Chỉ cache kết quả của model chính: key dựng từ geminiClient.model(), cache cả kết quả
+            // model dự phòng thì hết nghẽn rồi cùng ảnh vẫn trả kết quả dự phòng tới hết TTL.
+            if (geminiClient.model().equals(usedModel)) {
+                writeCache(cacheKey, result);
+            }
         } else {
-            recordUsage(accountId, GeminiCallResult.EMPTY, AiUsageStatus.CACHE_HIT, userNote != null, null);
+            recordUsage(accountId, geminiClient.model(), GeminiCallResult.EMPTY, AiUsageStatus.CACHE_HIT,
+                    userNote != null, null);
         }
 
         String imageKey = null;
         if (result.isFood()) {
+            // Upload chạy song song với Gemini nên thường đã xong; R2 chậm thì chỉ chờ thêm tối đa
+            // UPLOAD_WAIT rồi trả kết quả không kèm ảnh — không để ảnh giữ cả request tới timeout.
             try {
-                imageKey = uploadFuture.join();
+                imageKey = uploadFuture.get(UPLOAD_WAIT.toMillis(), TimeUnit.MILLISECONDS);
+            } catch (TimeoutException ex) {
+                log.warn("Upload ảnh tạm lên R2 quá {}s, trả kết quả không kèm ảnh", UPLOAD_WAIT.toSeconds());
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
             } catch (Exception ex) {
                 log.warn("Upload ảnh tạm lên R2 thất bại: {}", ex.toString());
             }
@@ -339,19 +390,33 @@ public class GeminiFoodAnalysisService implements FoodAnalysisService {
     }
 
     private GeminiCallResult callGemini(byte[] bytes, String mimeType, String userNote) {
-        String userText = userNote == null ? USER_PROMPT
-                : USER_PROMPT + "\n<ghi_chu>" + userNote + "</ghi_chu>";
-        Content content = Content.fromParts(Part.fromBytes(bytes, mimeType), Part.fromText(userText));
+        Content content = Content.fromParts(Part.fromBytes(bytes, mimeType), Part.fromText(userText(userNote)));
+        // Chuỗi dự phòng Gemini chính → DeepSeek → Gemini fallback nằm trong GeminiClient; Claude
+        // (nếu bật) là lớp cuối, gọi ở analyze() khi cả chuỗi đều lỗi.
         return geminiClient.generate(SYSTEM_PROMPT, List.of(content), GeminiOptions.jsonDeterministic(SEED));
     }
 
+    private CompletableFuture<String> submitUpload(UUID accountId, byte[] bytes, String mimeType) {
+        try {
+            return CompletableFuture.supplyAsync(() -> imageStorageService.uploadTemp(accountId, bytes, mimeType),
+                    UPLOAD_EXECUTOR);
+        } catch (RejectedExecutionException ex) {
+            log.warn("Hàng đợi upload R2 đầy, bỏ qua lưu ảnh cho request này");
+            return CompletableFuture.completedFuture(null);
+        }
+    }
+
+    private static String userText(String userNote) {
+        return userNote == null ? USER_PROMPT : USER_PROMPT + "\n<ghi_chu>" + userNote + "</ghi_chu>";
+    }
+
     /** Ghi ai_usage_logs — không bao giờ làm hỏng/chậm request (xem AiUsageRecordServiceImpl). */
-    private void recordUsage(UUID accountId, GeminiCallResult callResult, AiUsageStatus status,
+    private void recordUsage(UUID accountId, String model, GeminiCallResult callResult, AiUsageStatus status,
                               boolean hasNote, String errorCode) {
         aiUsageRecordService.record(AiUsageRecordCommand.builder()
                 .accountId(accountId)
                 .feature(AiUsageFeature.FOOD_ANALYSIS)
-                .model(geminiClient.model())
+                .model(model)
                 .status(status)
                 .promptTokens(callResult.promptTokens())
                 .cachedTokens(callResult.cachedTokens())

@@ -97,6 +97,20 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, UUID
     int expireIfDue(@Param("id") UUID id, @Param("now") LocalDateTime now,
                     @Param("updatedAt") LocalDateTime updatedAt);
 
+    /**
+     * Mọi đơn PENDING đã quá hạn → EXPIRED trong 1 câu UPDATE (job định kỳ). Cùng điều kiện
+     * với {@link #expireIfDue}: đơn webhook vừa set PAID không bị ghi đè.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update PaymentOrder o
+            set o.status = com.snaf.snaf_app.modules.billing.enums.PaymentOrderStatus.EXPIRED,
+                o.updatedAt = :updatedAt
+            where o.status = com.snaf.snaf_app.modules.billing.enums.PaymentOrderStatus.PENDING
+              and o.expiresAt <= :now
+            """)
+    int expireAllDue(@Param("now") LocalDateTime now, @Param("updatedAt") LocalDateTime updatedAt);
+
     /** PENDING → CANCELED có điều kiện (không đụng đơn đã PAID/EXPIRED/CANCELED). */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""

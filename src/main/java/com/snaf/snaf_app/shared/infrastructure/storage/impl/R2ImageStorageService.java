@@ -69,11 +69,17 @@ public class R2ImageStorageService implements ImageStorageService {
         StaticCredentialsProvider credentials = StaticCredentialsProvider.create(
                 AwsBasicCredentials.create(accessKeyId, secretAccessKey));
 
+        // Mặc định AWS SDK: socket timeout 30s + tự retry 3 lần → 1 lần R2 treo có thể giữ
+        // request /meals/analyze 60-120s (app timeout 75s). Đặt trần rõ ràng cho mỗi lần gọi.
         s3Client = S3Client.builder()
                 .region(REGION)
                 .endpointOverride(endpoint)
                 .credentialsProvider(credentials)
                 .forcePathStyle(true)
+                .overrideConfiguration(o -> o
+                        .apiCallAttemptTimeout(Duration.ofSeconds(6))
+                        .apiCallTimeout(Duration.ofSeconds(12))
+                        .retryStrategy(b -> b.maxAttempts(2)))
                 .build();
 
         presigner = S3Presigner.builder()

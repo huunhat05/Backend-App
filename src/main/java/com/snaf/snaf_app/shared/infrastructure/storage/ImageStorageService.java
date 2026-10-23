@@ -25,6 +25,12 @@ public interface ImageStorageService {
      */
     String promoteToMeal(UUID accountId, String tmpKey);
 
+    /**
+     * Như {@link #promoteToMeal} nhưng đích là {@code {folder}/{accountId}/{uuid}.{ext}} (vd "reviews").
+     * Trả về null (log warn) nếu storage disabled hoặc copy lỗi; KHÔNG ném exception.
+     */
+    String promote(UUID accountId, String tmpKey, String folder);
+
     /** URL GET có chữ ký, hết hạn sau presign-ttl-minutes. Null nếu disabled hoặc key null/blank. */
     String presignGet(String key);
 

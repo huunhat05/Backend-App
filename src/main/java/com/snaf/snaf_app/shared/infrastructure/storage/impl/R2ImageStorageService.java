@@ -117,11 +117,16 @@ public class R2ImageStorageService implements ImageStorageService {
 
     @Override
     public String promoteToMeal(UUID accountIdOwner, String tmpKey) {
+        return promote(accountIdOwner, tmpKey, "meals");
+    }
+
+    @Override
+    public String promote(UUID accountIdOwner, String tmpKey, String folder) {
         if (!enabled || !StringUtils.hasText(tmpKey)) {
             return null;
         }
         String ext = tmpKey.contains(".") ? tmpKey.substring(tmpKey.lastIndexOf('.')) : "";
-        String newKey = "meals/" + accountIdOwner + "/" + UUID.randomUUID() + ext;
+        String newKey = folder + "/" + accountIdOwner + "/" + UUID.randomUUID() + ext;
         try {
             s3Client.copyObject(CopyObjectRequest.builder()
                     .sourceBucket(bucket)

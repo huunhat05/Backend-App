@@ -94,7 +94,13 @@ public class RedisKeys {
         return "rate:checkout:" + accountId;
     }
 
-    public static final long TTL_CHECKOUT_RATE_LIMIT   = 60 * 60L;        // 1 giờ
+//    Đếm số ảnh đánh giá app (POST /reviews/me/images) 1 account upload trong 1 ngày (VN) — chống
+//    spam dung lượng R2. Dùng chung TTL_AI_DAILY_COUNTER.
+    public static String reviewImageDailyKey(String accountId, String date) {
+        return "review:image:" + accountId + ":" + date;
+    }
+
+    public static final long TTL_CHECKOUT_RATE_LIMIT  = 60 * 60L;        // 1 giờ
     public static final long TTL_REFRESH_TOKEN        = 14 * 24 * 3600L; // 14 ngày
     public static final long TTL_OTP                   = 5 * 60L;         // 5 phút
     public static final long TTL_OTP_RATE_LIMIT         = 60 * 60L;       // 1 giờ

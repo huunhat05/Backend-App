@@ -47,6 +47,10 @@ public enum ErrorCode {
     AI_ANALYSIS_FAILED    ("ai_analysis_failed",    HttpStatus.BAD_GATEWAY,          "Không phân tích được ảnh, vui lòng thử lại"),
     AI_DAILY_LIMIT_EXCEEDED("ai_daily_limit_exceeded", HttpStatus.TOO_MANY_REQUESTS, "Bạn đã dùng hết lượt phân tích ảnh hôm nay"),
 
+    // ── Ảnh đính kèm đánh giá app ──────────────────────────────────
+    REVIEW_IMAGE_LIMIT_EXCEEDED("review_image_limit_exceeded", HttpStatus.TOO_MANY_REQUESTS, "Bạn đã tải lên quá nhiều ảnh đánh giá hôm nay, vui lòng thử lại vào ngày mai"),
+    IMAGE_STORAGE_UNAVAILABLE("image_storage_unavailable", HttpStatus.SERVICE_UNAVAILABLE, "Dịch vụ lưu ảnh tạm thời không khả dụng, vui lòng thử lại sau"),
+
     // ── Hồ sơ chưa hoàn thiện (dùng chung cho các tính năng cần targets) ─────────
     PROFILE_INCOMPLETE    ("profile_incomplete",     HttpStatus.BAD_REQUEST,          "Vui lòng hoàn thiện hồ sơ sức khỏe trước"),
 

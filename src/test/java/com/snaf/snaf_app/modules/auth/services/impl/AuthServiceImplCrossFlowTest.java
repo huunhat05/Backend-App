@@ -88,7 +88,8 @@ class AuthServiceImplCrossFlowTest {
 
         authService = new AuthServiceImpl(accountRepository, roleRepository, passwordEncoder,
                 otpService, eventPublisher, jwtService, refreshTokenService, tokenBlacklistService,
-                googleTokenService, loginAttemptService);
+                googleTokenService, loginAttemptService,
+                org.mockito.Mockito.mock(com.snaf.snaf_app.modules.campaign.services.CampaignAttributionService.class));
     }
 
     // B4: cooldown giả lập trong bộ nhớ (InMemoryRedisSupportedFactory) KHÔNG tự hết hạn theo TTL

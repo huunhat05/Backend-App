@@ -1,6 +1,7 @@
 package com.snaf.snaf_app.modules.auth.services.impl;
 
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
+import com.snaf.snaf_app.modules.auth.dto.request.AttributionRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.ChangePasswordRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.ForgotPasswordRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.GoogleLoginRequest;
@@ -22,6 +23,7 @@ import com.snaf.snaf_app.modules.auth.services.AuthService;
 import com.snaf.snaf_app.modules.auth.services.LoginAttemptService;
 import com.snaf.snaf_app.modules.auth.services.OtpService;
 import com.snaf.snaf_app.modules.auth.services.RefreshTokenService;
+import com.snaf.snaf_app.modules.campaign.services.CampaignAttributionService;
 import com.snaf.snaf_app.shared.common.exception.ApiException;
 import com.snaf.snaf_app.shared.common.exception.ErrorCode;
 import com.snaf.snaf_app.shared.infrastructure.caches.keys.RedisKeys;
@@ -62,6 +64,7 @@ public class AuthServiceImpl implements AuthService {
     private final TokenBlacklistService tokenBlacklistService;
     private final GoogleTokenService googleTokenService;
     private final LoginAttemptService loginAttemptService;
+    private final CampaignAttributionService campaignAttributionService;
     private final SecureRandom secureRandom = new SecureRandom();
 
     /**
@@ -118,6 +121,8 @@ public class AuthServiceImpl implements AuthService {
                 .status(AccountStatus.UNVERIFIED) // set rõ trong code, không dựa vào DB default
                 .roles(Set.of(userRole))
                 .build();
+        // Nguồn đăng ký chỉ ghi khi TẠO account mới (nhánh đăng ký lại account UNVERIFIED ở trên bỏ qua)
+        applyAttribution(account, request.getAttribution());
 
         try {
             accountRepository.saveAndFlush(account);
@@ -285,6 +290,8 @@ public class AuthServiceImpl implements AuthService {
                     .googleId(googleId)
                     .roles(Set.of(userRole))
                     .build();
+            // Chỉ account tạo mới mới nhận nguồn đăng ký; account Google đã có sẵn bỏ qua attribution
+            applyAttribution(newAccount, request.getAttribution());
 
             try {
                 accountRepository.saveAndFlush(newAccount);
@@ -306,6 +313,18 @@ public class AuthServiceImpl implements AuthService {
 
         log.info("Đăng nhập Google thành công ({}): {}", isNewAccount ? "tạo account mới" : "account có sẵn", email);
         return issueTokens(account);
+    }
+
+    /** Gán nguồn đăng ký cho account mới; mọi lỗi (kể cả service null/DB) chỉ log, không làm hỏng đăng ký. */
+    private void applyAttribution(Account account, AttributionRequest attribution) {
+        if (attribution == null) {
+            return;
+        }
+        try {
+            campaignAttributionService.apply(account, attribution);
+        } catch (Exception ex) {
+            log.warn("Bỏ qua attribution khi tạo account: {}", ex.getMessage());
+        }
     }
 
     /**

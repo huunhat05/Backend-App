@@ -44,4 +44,7 @@ public class RegisterRequest {
 
     @Pattern(regexp = "MALE|FEMALE|OTHER", message = "Giới tính không hợp lệ (MALE, FEMALE hoặc OTHER)")
     private String gender;
+
+    /** Nguồn đăng ký (UTM/clickId) — tuỳ chọn, dữ liệu rác bị bỏ qua, không làm hỏng đăng ký. */
+    private AttributionRequest attribution;
 }

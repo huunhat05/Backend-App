@@ -16,4 +16,7 @@ public class GoogleLoginRequest {
 
     @NotBlank(message = "idToken không được để trống")
     private String idToken;
+
+    /** Nguồn đăng ký — chỉ áp dụng khi account được TẠO MỚI qua Google. */
+    private AttributionRequest attribution;
 }

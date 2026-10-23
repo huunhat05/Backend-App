@@ -78,6 +78,18 @@ app:
   cors:
     allowed-origin-patterns: ${CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*}
 
+  # URL công khai của API (có /api/v1) — dùng dựng link chiến dịch {public-api-base-url}/l/{code} cho admin.
+  public-api-base-url: ${PUBLIC_API_BASE_URL:https://snaf.xemtruyen.live/api/v1}
+
+  # Trang landing: đích mặc định của chiến dịch và nơi redirect khi code link lạ/đã lưu trữ.
+  # đổi bằng env LANDING_URL
+  landing-url: ${LANDING_URL:https://snaf-home.pages.dev/}
+
+  # Theo dõi link chiến dịch (/api/v1/l/{code}). visitor-hash-secret: khoá HMAC cho visitor_hash (không lưu IP thô);
+  # để trống thì dẫn xuất từ app.jwt.secret. Đổi khoá chỉ làm dedupe 30 phút của lượt bấm đang chạy bị reset.
+  campaign:
+    visitor-hash-secret: ${CAMPAIGN_HASH_SECRET:}
+
   jwt:
     # HS256 yêu cầu secret >= 32 bytes, production PHẢI set qua biến môi trường JWT_SECRET
     secret: ${JWT_SECRET:snaf-dev-secret-change-me-min-32-bytes-long-2026}

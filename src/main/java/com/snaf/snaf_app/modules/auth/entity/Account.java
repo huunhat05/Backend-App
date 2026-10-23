@@ -14,6 +14,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.UUID;
 
 @Entity
 @Table(name = "accounts")
@@ -51,6 +52,25 @@ public class Account extends BaseEntity {
     // null → account đăng nhập bằng email/password thông thường.
     @Column(name = "google_id")
     private String googleId;
+
+    // Nguồn đăng ký (first-touch) — chỉ ghi lúc TẠO account, xem CampaignAttributionService.
+    @Column(name = "acq_campaign_id")
+    private UUID acqCampaignId;
+
+    @Column(name = "acq_platform", length = 20)
+    private String acqPlatform;
+
+    @Column(name = "acq_click_id")
+    private UUID acqClickId;
+
+    @Column(name = "acq_source", length = 100)
+    private String acqSource;
+
+    @Column(name = "acq_medium", length = 100)
+    private String acqMedium;
+
+    @Column(name = "acq_campaign", length = 100)
+    private String acqCampaign;
 
     // LAZY (default): các query account thường (verify OTP, resend, check tồn tại)
     // không cần roles. Path cần roles (login/refresh → sinh JWT) dùng

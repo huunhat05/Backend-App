@@ -47,6 +47,9 @@ public class SecurityConfig {
             // Webhook SePay — server-to-server, xác thực bằng HMAC (X-SePay-Signature) trong
             // controller thay cho JWT. Chỉ mở đúng path này, KHÔNG mở /api/v1/billing/**.
             "/api/v1/billing/webhooks/sepay",
+            // Link theo dõi chiến dịch marketing (GET /api/v1/l/{code}) — người xem bấm từ mạng xã hội,
+            // không có token. Controller luôn 302, không bao giờ trả lỗi.
+            "/api/v1/l/*",
             "/swagger-ui/**",
             "/swagger-ui.html",
             "/v3/api-docs/**",

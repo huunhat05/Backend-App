@@ -81,7 +81,11 @@ public enum ErrorCode {
     UNDERPAID_NOT_ACCEPTED("underpaid_not_accepted", HttpStatus.CONFLICT, "Số tiền giao dịch nhỏ hơn giá đơn — gửi acceptUnderpaid=true nếu vẫn muốn cấp Pro"),
 
     // ── Admin quản lý user (/admin/users) ──────────────────────────────────────
-    CANNOT_LOCK_SELF      ("cannot_lock_self",      HttpStatus.BAD_REQUEST, "Không thể tự khóa tài khoản của chính mình");
+    CANNOT_LOCK_SELF      ("cannot_lock_self",      HttpStatus.BAD_REQUEST, "Không thể tự khóa tài khoản của chính mình"),
+
+    // ── Admin chiến dịch marketing (/admin/campaigns) ─────────────────────────────
+    CAMPAIGN_SLUG_TAKEN   ("campaign_slug_taken",   HttpStatus.CONFLICT,    "Slug chiến dịch đã tồn tại"),
+    CAMPAIGN_NOT_FOUND    ("campaign_not_found",    HttpStatus.NOT_FOUND,   "Không tìm thấy chiến dịch");
 
 
     private final String code;

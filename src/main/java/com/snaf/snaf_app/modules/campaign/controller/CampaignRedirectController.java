@@ -14,10 +14,11 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Link theo dõi chiến dịch — PUBLIC (không cần đăng nhập, xem SecurityConfig.PUBLIC_ENDPOINTS).
+ * Link phát hành dạng ngắn /l/{code}; /api/v1/l/{code} giữ lại cho link đã dán trước đó.
  * Luôn 302 + no-store: code lạ cũng về landing, không bao giờ 4xx/5xx.
  */
 @RestController
-@RequestMapping("/api/v1/l")
+@RequestMapping({"/l", "/api/v1/l"})
 @RequiredArgsConstructor
 public class CampaignRedirectController {
 

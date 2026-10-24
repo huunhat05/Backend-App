@@ -55,6 +55,7 @@ public class MaintenanceFilter extends OncePerRequestFilter {
             "/api/v1/billing/webhooks/sepay",
             // Link chiến dịch đã phát hành: vẫn redirect khi bảo trì (người xem không được thấy trang lỗi 503).
             "/api/v1/l/*",
+            "/l/*",
     };
 
     private final FlagsmithService flagsmithService;

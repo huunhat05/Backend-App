@@ -47,9 +47,9 @@ public class AdminCampaignServiceImpl implements AdminCampaignService {
     private final CampaignLinkRepository linkRepository;
     private final AdminCampaignStatsRepository statsRepository;
 
-    /** URL công khai của API (đã gồm /api/v1) để dựng link {base}/l/{code}. */
-    @Value("${app.public-api-base-url}")
-    private String publicApiBaseUrl;
+    /** Gốc công khai của link chiến dịch (không gồm /api/v1) để dựng link {base}/l/{code}. */
+    @Value("${app.campaign-link-base-url}")
+    private String campaignLinkBaseUrl;
 
     /** Đích mặc định của chiến dịch khi admin không nhập URL — đổi bằng env LANDING_URL. */
     @Value("${app.landing-url}")
@@ -205,7 +205,7 @@ public class AdminCampaignServiceImpl implements AdminCampaignService {
             platforms.add(CampaignDetailResponse.PlatformItem.builder()
                     .platform(key)
                     .code(code)
-                    .url(code == null ? null : trimTrailingSlash(publicApiBaseUrl) + "/l/" + code)
+                    .url(code == null ? null : trimTrailingSlash(campaignLinkBaseUrl) + "/l/" + code)
                     .clicks(click.clicks())
                     .uniqueVisitors(click.uniqueVisitors())
                     .signups(signup.signups())

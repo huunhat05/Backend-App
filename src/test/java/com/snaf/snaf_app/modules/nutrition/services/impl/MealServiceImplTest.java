@@ -685,4 +685,85 @@ class MealServiceImplTest {
             verify(mealRepository, never()).delete(any(Meal.class));
         }
     }
+
+    // ── getFrequentFoods ────────────────────────────────────────────────
+
+    /** Dòng món giả cho test gộp "món hay ăn". */
+    private record Row(String name, Double quantity, String unit, Double calories, LocalDate date)
+            implements MealRepository.FoodRow {
+        public String getName() { return name; }
+        public Double getQuantity() { return quantity; }
+        public String getUnit() { return unit; }
+        public Double getCalories() { return calories; }
+        public Double getProteinG() { return 10.0; }
+        public Double getCarbsG() { return 20.0; }
+        public Double getFatG() { return 5.0; }
+        public LocalDate getMealDate() { return date; }
+    }
+
+    @Nested
+    @DisplayName("getFrequentFoods")
+    class GetFrequentFoods {
+
+        private void stubHistoryDays(int days) {
+            when(entitlementService.limits(ACCOUNT_ID)).thenReturn(
+                    new com.snaf.snaf_app.modules.subscription.config.PlanLimitsConfig.PlanLimits(1, 1, 1, days, 0));
+        }
+
+        @Test
+        @DisplayName("gộp theo tên chuẩn hóa, lấy khẩu phần lần gần nhất, count>=2, sắp theo count rồi lastUsedAt")
+        void groupsByNormalizedNameUsingMostRecent() {
+            stubHistoryDays(0);
+            LocalDate d = DateUtils.today();
+            // Đã sắp mới nhất trước như query thật.
+            when(mealRepository.findFoodRows(any(), any(), any())).thenReturn(List.of(
+                    new Row("  Phở   Bò ", 1.0, "tô", 450.0, d),
+                    new Row("Cơm tấm", 1.0, "đĩa", 600.0, d.minusDays(1)),
+                    new Row("phở bò", 2.0, "tô", 800.0, d.minusDays(2)),
+                    new Row("cơm tấm", 1.0, "đĩa", 550.0, d.minusDays(3)),
+                    new Row("PHỞ BÒ", 1.0, "tô", 400.0, d.minusDays(4)),
+                    new Row("Bánh mì", 1.0, "ổ", 300.0, d.minusDays(5))));
+
+            var result = mealService.getFrequentFoods(ACCOUNT_ID, 6);
+
+            assertThat(result).hasSize(2); // "Bánh mì" chỉ 1 lần -> loại
+            assertThat(result.get(0).getName()).isEqualTo("Phở   Bò");
+            assertThat(result.get(0).getCount()).isEqualTo(3);
+            assertThat(result.get(0).getCalories()).isEqualTo(450.0);
+            assertThat(result.get(0).getQuantity()).isEqualTo(1.0);
+            assertThat(result.get(0).getLastUsedAt()).isEqualTo(d);
+            assertThat(result.get(1).getName()).isEqualTo("Cơm tấm");
+            assertThat(result.get(1).getCount()).isEqualTo(2);
+            assertThat(result.get(1).getCalories()).isEqualTo(600.0);
+        }
+
+        @Test
+        @DisplayName("cùng count -> lastUsedAt mới hơn đứng trước; limit kẹp 1..12")
+        void tieBreaksByLastUsedAndClampsLimit() {
+            stubHistoryDays(0);
+            LocalDate d = DateUtils.today();
+            when(mealRepository.findFoodRows(any(), any(), any())).thenReturn(List.of(
+                    new Row("A", 1.0, "g", 1.0, d),
+                    new Row("B", 1.0, "g", 1.0, d.minusDays(1)),
+                    new Row("B", 1.0, "g", 1.0, d.minusDays(2)),
+                    new Row("A", 1.0, "g", 1.0, d.minusDays(3))));
+
+            assertThat(mealService.getFrequentFoods(ACCOUNT_ID, 0)).extracting("name").containsExactly("A");
+            assertThat(mealService.getFrequentFoods(ACCOUNT_ID, 99)).extracting("name").containsExactly("A", "B");
+        }
+
+        @Test
+        @DisplayName("cửa sổ 60 ngày (VN); gói Free cắt theo historyDays")
+        void dateWindow() {
+            stubHistoryDays(0);
+            when(mealRepository.findFoodRows(any(), any(), any())).thenReturn(List.of());
+            mealService.getFrequentFoods(ACCOUNT_ID, 6);
+            LocalDate today = DateUtils.today();
+            verify(mealRepository).findFoodRows(ACCOUNT_ID, today.minusDays(59), today);
+
+            stubHistoryDays(7);
+            mealService.getFrequentFoods(ACCOUNT_ID, 6);
+            verify(mealRepository).findFoodRows(ACCOUNT_ID, today.minusDays(6), today);
+        }
+    }
 }

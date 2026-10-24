@@ -1,7 +1,11 @@
 package com.snaf.snaf_app.modules.nutrition.enums;
 
-/** B2 chỉ dùng MANUAL — AI để dành cho tính năng sau (xem contract). */
+/**
+ * MANUAL = nhập tay; AI = từ phân tích ảnh; QUICK_ADD = ghi lại món hay ăn bằng 1 chạm
+ * (GET /meals/frequent) — chấm điểm/điểm thưởng/nhiệm vụ xử lý như MANUAL.
+ */
 public enum MealSource {
     MANUAL,
-    AI
+    AI,
+    QUICK_ADD
 }

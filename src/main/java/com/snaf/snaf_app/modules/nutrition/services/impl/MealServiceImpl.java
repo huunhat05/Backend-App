@@ -4,6 +4,7 @@ import tools.jackson.databind.JsonNode;
 import com.snaf.snaf_app.modules.nutrition.dto.request.AddMealItemsRequest;
 import com.snaf.snaf_app.modules.nutrition.dto.request.MealItemRequest;
 import com.snaf.snaf_app.modules.nutrition.dto.request.MealScoreRequest;
+import com.snaf.snaf_app.modules.nutrition.dto.response.FrequentFoodResponse;
 import com.snaf.snaf_app.modules.nutrition.dto.response.MealItemResponse;
 import com.snaf.snaf_app.modules.nutrition.dto.response.MealResponse;
 import com.snaf.snaf_app.modules.nutrition.dto.response.NutritionDayResponse;
@@ -45,6 +46,8 @@ import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -101,6 +104,62 @@ public class MealServiceImpl implements MealService {
                 .weightKg(weightKg)
                 .meals(mealResponses)
                 .build();
+    }
+
+    /** Cửa sổ "món hay ăn" (ngày, lịch VN) và ngưỡng tối thiểu để coi là thói quen. */
+    static final int FREQUENT_WINDOW_DAYS = 60;
+    static final int FREQUENT_MIN_COUNT = 2;
+    static final int FREQUENT_MAX_LIMIT = 12;
+
+    /**
+     * GET /meals/frequent — 1 query lấy các món trong cửa sổ (mới nhất trước), gộp theo tên chuẩn
+     * hóa ở đây: dòng gặp ĐẦU TIÊN của mỗi nhóm = lần ghi gần nhất → lấy khẩu phần/macro/tên gốc.
+     * Cửa sổ bị cắt theo historyDays của gói Free (cùng quy tắc với /nutrition/month).
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public List<FrequentFoodResponse> getFrequentFoods(UUID accountId, int limit) {
+        int size = Math.max(1, Math.min(FREQUENT_MAX_LIMIT, limit));
+        int windowDays = FREQUENT_WINDOW_DAYS;
+        int historyDays = entitlementService.limits(accountId).historyDays();
+        if (historyDays > 0) {
+            windowDays = Math.min(windowDays, historyDays);
+        }
+        LocalDate today = DateUtils.today();
+        LocalDate from = today.minusDays(windowDays - 1L);
+
+        Map<String, FrequentFoodResponse> groups = new LinkedHashMap<>();
+        for (MealRepository.FoodRow row : mealRepository.findFoodRows(accountId, from, today)) {
+            String key = normalizeFoodName(row.getName());
+            FrequentFoodResponse group = groups.get(key);
+            if (group == null) {
+                groups.put(key, FrequentFoodResponse.builder()
+                        .name(row.getName() != null ? row.getName().trim() : "")
+                        .quantity(row.getQuantity())
+                        .unit(row.getUnit())
+                        .calories(row.getCalories())
+                        .proteinG(row.getProteinG())
+                        .carbsG(row.getCarbsG())
+                        .fatG(row.getFatG())
+                        .count(1)
+                        .lastUsedAt(row.getMealDate())
+                        .build());
+            } else {
+                group.setCount(group.getCount() + 1);
+            }
+        }
+
+        return groups.values().stream()
+                .filter(g -> g.getCount() >= FREQUENT_MIN_COUNT)
+                .sorted(Comparator.comparingInt(FrequentFoodResponse::getCount).reversed()
+                        .thenComparing(FrequentFoodResponse::getLastUsedAt, Comparator.reverseOrder()))
+                .limit(size)
+                .toList();
+    }
+
+    /** trim + lower-case + gộp khoảng trắng liên tiếp. */
+    private static String normalizeFoodName(String name) {
+        return name == null ? "" : name.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
     }
 
     /**

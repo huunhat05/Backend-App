@@ -555,6 +555,44 @@ class MealControllerTest {
     }
 
     @Test
+    @DisplayName("GET /meals/frequent: trả envelope + mảng món, limit mặc định 6")
+    void getFrequent_returnsEnvelopeWithDefaultLimit() throws Exception {
+        when(mealService.getFrequentFoods(ACCOUNT_ID, 6)).thenReturn(List.of(
+                com.snaf.snaf_app.modules.nutrition.dto.response.FrequentFoodResponse.builder()
+                        .name("Phở bò").quantity(1.0).unit("tô").calories(450.0).proteinG(25.0)
+                        .carbsG(55.0).fatG(12.0).count(9).lastUsedAt(java.time.LocalDate.of(2026, 9, 15))
+                        .build()));
+
+        mockMvc.perform(get("/api/v1/meals/frequent").with(authenticated()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("success"))
+                .andExpect(jsonPath("$.result[0].name").value("Phở bò"))
+                .andExpect(jsonPath("$.result[0].count").value(9))
+                .andExpect(jsonPath("$.result[0].lastUsedAt").value("2026-09-15"))
+                .andExpect(jsonPath("$.result[0].carbsG").value(55.0))
+                .andExpect(jsonPath("$.timestamp").exists());
+    }
+
+    @Test
+    @DisplayName("GET /meals/frequent?limit=3: chuyển limit xuống service (service kẹp 1..12)")
+    void getFrequent_passesLimit() throws Exception {
+        when(mealService.getFrequentFoods(ACCOUNT_ID, 3)).thenReturn(List.of());
+
+        mockMvc.perform(get("/api/v1/meals/frequent").param("limit", "3").with(authenticated()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").isEmpty());
+        verify(mealService).getFrequentFoods(ACCOUNT_ID, 3);
+    }
+
+    @Test
+    @DisplayName("GET /meals/frequent: chưa đăng nhập -> 401 unauthenticated")
+    void getFrequent_unauthenticated_returns401() throws Exception {
+        mockMvc.perform(get("/api/v1/meals/frequent"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("unauthenticated"));
+    }
+
+    @Test
     @DisplayName("POST /meals: chưa đăng nhập -> 401 unauthenticated")
     void addMealItems_unauthenticated_returns401() throws Exception {
         mockMvc.perform(post("/api/v1/meals")

@@ -4,6 +4,7 @@ import tools.jackson.databind.JsonNode;
 import com.snaf.snaf_app.modules.nutrition.dto.request.AddMealItemsRequest;
 import com.snaf.snaf_app.modules.nutrition.dto.request.MealItemRequest;
 import com.snaf.snaf_app.modules.nutrition.dto.request.MealScoreRequest;
+import com.snaf.snaf_app.modules.nutrition.dto.response.FrequentFoodResponse;
 import com.snaf.snaf_app.modules.nutrition.dto.response.MealResponse;
 import com.snaf.snaf_app.modules.nutrition.dto.response.NutritionDayResponse;
 import com.snaf.snaf_app.modules.nutrition.dto.response.NutritionMonthResponse;
@@ -26,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -65,6 +67,20 @@ public class MealController {
 
         return ResponseEntity.ok(ApiResponse.<NutritionMonthResponse>builder()
                 .message("Lấy tổng quan dinh dưỡng theo tháng thành công.")
+                .result(result)
+                .timestamp(LocalDateTime.now())
+                .build());
+    }
+
+    /** Món hay ăn để ghi lại 1 chạm — `limit` mặc định 6, kẹp 1..12 trong service. */
+    @GetMapping("/meals/frequent")
+    public ResponseEntity<ApiResponse<List<FrequentFoodResponse>>> getFrequent(
+            @AuthenticationPrincipal UUID accountId,
+            @RequestParam(defaultValue = "6") int limit) {
+        List<FrequentFoodResponse> result = mealService.getFrequentFoods(accountId, limit);
+
+        return ResponseEntity.ok(ApiResponse.<List<FrequentFoodResponse>>builder()
+                .message("Lấy danh sách món hay ăn thành công.")
                 .result(result)
                 .timestamp(LocalDateTime.now())
                 .build());

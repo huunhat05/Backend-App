@@ -19,6 +19,7 @@ import com.snaf.snaf_app.shared.common.exception.ErrorCode;
 import com.snaf.snaf_app.shared.infrastructure.caches.helpers.InMemoryRedisSupportedFactory;
 import com.snaf.snaf_app.shared.infrastructure.caches.helpers.RedisSupported;
 import com.snaf.snaf_app.shared.infrastructure.caches.keys.RedisKeys;
+import com.snaf.snaf_app.shared.infrastructure.flagsmith.MaintenanceState;
 import com.snaf.snaf_app.shared.infrastructure.security.GoogleTokenService;
 import com.snaf.snaf_app.shared.infrastructure.security.JwtService;
 import com.snaf.snaf_app.shared.infrastructure.security.TokenBlacklistService;
@@ -73,6 +74,12 @@ class AuthServiceImplCrossFlowTest {
 
     private static final String EMAIL = "user@example.com";
 
+    private static MaintenanceState maintenanceOff() {
+        MaintenanceState state = org.mockito.Mockito.mock(MaintenanceState.class);
+        org.mockito.Mockito.lenient().when(state.current()).thenReturn(MaintenanceState.Snapshot.OFF);
+        return state;
+    }
+
     @BeforeEach
     void setUp() {
         redis = InMemoryRedisSupportedFactory.create();
@@ -89,7 +96,8 @@ class AuthServiceImplCrossFlowTest {
         authService = new AuthServiceImpl(accountRepository, roleRepository, passwordEncoder,
                 otpService, eventPublisher, jwtService, refreshTokenService, tokenBlacklistService,
                 googleTokenService, loginAttemptService,
-                org.mockito.Mockito.mock(com.snaf.snaf_app.modules.campaign.services.CampaignAttributionService.class));
+                org.mockito.Mockito.mock(com.snaf.snaf_app.modules.campaign.services.CampaignAttributionService.class),
+                maintenanceOff());
     }
 
     // B4: cooldown giả lập trong bộ nhớ (InMemoryRedisSupportedFactory) KHÔNG tự hết hạn theo TTL

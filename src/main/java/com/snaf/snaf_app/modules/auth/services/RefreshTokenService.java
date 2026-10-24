@@ -26,6 +26,12 @@ public interface RefreshTokenService {
     RotatedToken rotate(String rawToken);
 
     /**
+     * Tra accountId của chủ refresh token ĐANG SỐNG mà KHÔNG rotate/consume/revoke (chỉ đọc).
+     * Token lạ / hết hạn / đã dùng / sai định dạng → Optional.empty() (không ném, không phát hiện replay).
+     */
+    java.util.Optional<UUID> peekAccountId(String rawToken);
+
+    /**
      * Thu hồi refresh token và toàn bộ family của nó (dùng khi logout).
      * Idempotent — token không tồn tại cũng không lỗi.
      */

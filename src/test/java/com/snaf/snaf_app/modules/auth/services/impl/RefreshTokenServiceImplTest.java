@@ -43,6 +43,24 @@ class RefreshTokenServiceImplTest {
         assertThat(rotated.newToken()).isNotBlank().isNotEqualTo(token);
     }
 
+    @Test
+    void peekAccountId_returnsOwnerWithoutConsumingToken() {
+        String token = refreshTokenService.issue(accountId);
+
+        assertThat(refreshTokenService.peekAccountId(token)).contains(accountId);
+        // Vẫn rotate được bình thường sau khi peek → peek không tiêu thụ token
+        assertThat(refreshTokenService.rotate(token).accountId()).isEqualTo(accountId);
+    }
+
+    @Test
+    void peekAccountId_unknownOrUsedToken_isEmpty() {
+        String token = refreshTokenService.issue(accountId);
+        refreshTokenService.rotate(token);
+
+        assertThat(refreshTokenService.peekAccountId(token)).isEmpty();
+        assertThat(refreshTokenService.peekAccountId("never-issued")).isEmpty();
+    }
+
     // REFRESH-02: unknown/garbage token -> TOKEN_INVALID
     @Test
     @DisplayName("REFRESH-02: unknown token throws TOKEN_INVALID")

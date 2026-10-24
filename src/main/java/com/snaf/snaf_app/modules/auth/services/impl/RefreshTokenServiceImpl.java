@@ -75,6 +75,23 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
     }
 
     @Override
+    public java.util.Optional<UUID> peekAccountId(String rawToken) {
+        String value = redis.get(RedisKeys.refreshTokenKey(sha256(rawToken)));
+        if (value == null) {
+            return java.util.Optional.empty();
+        }
+        String[] parts = value.split(VALUE_SEPARATOR);
+        if (parts.length != 2) {
+            return java.util.Optional.empty();
+        }
+        try {
+            return java.util.Optional.of(UUID.fromString(parts[0]));
+        } catch (IllegalArgumentException e) {
+            return java.util.Optional.empty();
+        }
+    }
+
+    @Override
     public void revoke(String rawToken) {
         String hash = sha256(rawToken);
         String value = redis.get(RedisKeys.refreshTokenKey(hash));

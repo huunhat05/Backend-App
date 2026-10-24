@@ -12,6 +12,7 @@ import com.snaf.snaf_app.modules.auth.services.OtpService;
 import com.snaf.snaf_app.modules.auth.services.RefreshTokenService;
 import com.snaf.snaf_app.shared.common.exception.ApiException;
 import com.snaf.snaf_app.shared.common.exception.ErrorCode;
+import com.snaf.snaf_app.shared.infrastructure.flagsmith.MaintenanceState;
 import com.snaf.snaf_app.shared.infrastructure.security.GoogleTokenService;
 import com.snaf.snaf_app.shared.infrastructure.security.JwtService;
 import com.snaf.snaf_app.shared.infrastructure.security.TokenBlacklistService;
@@ -51,6 +52,12 @@ class AuthServiceImplLoginTest {
     @Mock private TokenBlacklistService tokenBlacklistService;
     @Mock private GoogleTokenService googleTokenService;
     @Mock private LoginAttemptService loginAttemptService;
+    @Mock private MaintenanceState maintenanceState;
+
+    @org.junit.jupiter.api.BeforeEach
+    void maintenanceOff() {
+        org.mockito.Mockito.lenient().when(maintenanceState.current()).thenReturn(MaintenanceState.Snapshot.OFF);
+    }
 
     @InjectMocks
     private AuthServiceImpl authService;

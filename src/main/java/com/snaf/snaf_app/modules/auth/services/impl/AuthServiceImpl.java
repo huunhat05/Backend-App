@@ -27,6 +27,7 @@ import com.snaf.snaf_app.modules.campaign.services.CampaignAttributionService;
 import com.snaf.snaf_app.shared.common.exception.ApiException;
 import com.snaf.snaf_app.shared.common.exception.ErrorCode;
 import com.snaf.snaf_app.shared.infrastructure.caches.keys.RedisKeys;
+import com.snaf.snaf_app.shared.infrastructure.flagsmith.MaintenanceState;
 import com.snaf.snaf_app.shared.infrastructure.security.GoogleTokenService;
 import com.snaf.snaf_app.shared.infrastructure.security.JwtService;
 import com.snaf.snaf_app.shared.infrastructure.security.TokenBlacklistService;
@@ -52,6 +53,7 @@ import java.util.stream.Collectors;
 public class AuthServiceImpl implements AuthService {
 
     private static final String DEFAULT_ROLE = "USER";
+    private static final String ADMIN_ROLE = "ADMIN";
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final AccountRepository accountRepository;
@@ -65,6 +67,7 @@ public class AuthServiceImpl implements AuthService {
     private final GoogleTokenService googleTokenService;
     private final LoginAttemptService loginAttemptService;
     private final CampaignAttributionService campaignAttributionService;
+    private final MaintenanceState maintenanceState;
     private final SecureRandom secureRandom = new SecureRandom();
 
     /**
@@ -211,6 +214,11 @@ public class AuthServiceImpl implements AuthService {
         }
 
         validateActive(account);
+        // Bảo trì: chỉ ADMIN (hoặc mọi user nếu allow_login=true) mới được đăng nhập
+        MaintenanceState.Snapshot maintenance = maintenanceState.current();
+        if (maintenance.active() && !maintenance.allowLogin()) {
+            requireAdminDuringMaintenance(account, maintenance);
+        }
 
         // Đăng nhập thành công thật sự (đúng password + account hợp lệ) → mở lại bộ đếm throttle
         loginAttemptService.resetOnSuccess(email);
@@ -391,6 +399,16 @@ public class AuthServiceImpl implements AuthService {
      */
     @Override
     public TokenResponse refresh(RefreshTokenRequest request) {
+        // Bảo trì: non-ADMIN bị 503 TRƯỚC khi rotate — refresh token KHÔNG bị tiêu thụ/revoke nên phiên
+        // vẫn sống và dùng được sau khi hết bảo trì. Token lạ/hết hạn (peek rỗng) hoặc account không
+        // tồn tại → đi tiếp vào rotate để giữ nguyên hành vi/lỗi cũ, không lộ thêm thông tin.
+        MaintenanceState.Snapshot maintenance = maintenanceState.current();
+        if (maintenance.active()) {
+            refreshTokenService.peekAccountId(request.getRefreshToken())
+                    .flatMap(accountRepository::findWithRolesById)
+                    .ifPresent(account -> requireAdminDuringMaintenance(account, maintenance));
+        }
+
         RefreshTokenService.RotatedToken rotated = refreshTokenService.rotate(request.getRefreshToken());
 
         try {
@@ -513,6 +531,12 @@ public class AuthServiceImpl implements AuthService {
         Account account = accountRepository.findWithRolesById(accountId)
                 .orElseThrow(() -> new ApiException(ErrorCode.ACCOUNT_NOT_FOUND));
 
+        // Bảo trì: /me chỉ trả cho ADMIN (filter đã cho qua vì chưa biết role)
+        MaintenanceState.Snapshot maintenance = maintenanceState.current();
+        if (maintenance.active()) {
+            requireAdminDuringMaintenance(account, maintenance);
+        }
+
         Set<String> roleNames = account.getRoles().stream()
                 .map(Role::getName)
                 .collect(Collectors.toSet());
@@ -553,6 +577,22 @@ public class AuthServiceImpl implements AuthService {
                 .refreshToken(refreshTokenService.issue(account.getId()))
                 .expiresIn(jwtService.getAccessTokenTtl())
                 .build();
+    }
+
+    /**
+     * Đang bảo trì: account không có role ADMIN → 503 MAINTENANCE kèm message từ Flagsmith (nếu có).
+     * Caller tự kiểm tra maintenance.active() (và allow_login với login) trước khi gọi.
+     */
+    private void requireAdminDuringMaintenance(Account account, MaintenanceState.Snapshot maintenance) {
+        boolean isAdmin = account.getRoles() != null
+                && account.getRoles().stream().anyMatch(r -> ADMIN_ROLE.equals(r.getName()));
+        if (isAdmin) {
+            return;
+        }
+        String message = maintenance.message();
+        throw (message != null && !message.isBlank())
+                ? new ApiException(ErrorCode.MAINTENANCE, message)
+                : new ApiException(ErrorCode.MAINTENANCE);
     }
 
     /** Account phải ACTIVE mới được đăng nhập / refresh token. */

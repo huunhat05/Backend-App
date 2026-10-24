@@ -27,6 +27,10 @@ public class CheckoutSessionResponse {
     private PaymentMethod method;
     /** VND. */
     private long amount;
+    /** Giá gốc trước khuyến mãi (= amount nếu không giảm). */
+    private long originalAmount;
+    /** % giảm đã áp dụng (0 nếu không có). */
+    private int discountPercent;
     private LocalDateTime expiresAt;
     /** Số giây còn lại tới expiresAt (0 nếu đã hết hạn). */
     private long expiresInSeconds;

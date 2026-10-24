@@ -8,7 +8,9 @@ import com.snaf.snaf_app.modules.billing.enums.BillingCycle;
 import com.snaf.snaf_app.modules.billing.enums.PaymentMethod;
 import com.snaf.snaf_app.modules.billing.enums.PaymentOrderStatus;
 import com.snaf.snaf_app.modules.billing.repository.PaymentOrderRepository;
+import com.snaf.snaf_app.modules.billing.dto.response.PriceQuote;
 import com.snaf.snaf_app.modules.billing.services.CheckoutService;
+import com.snaf.snaf_app.modules.billing.services.PricingService;
 import com.snaf.snaf_app.modules.billing.util.OrderCodes;
 import com.snaf.snaf_app.modules.billing.util.VietQrPayload;
 import com.snaf.snaf_app.shared.common.exception.ApiException;
@@ -45,6 +47,7 @@ public class CheckoutServiceImpl implements CheckoutService {
 
     private final PaymentOrderRepository orderRepository;
     private final BillingConfig billingConfig;
+    private final PricingService pricingService;
     private final RedisSupported redisSupported;
 
     @Override
@@ -58,11 +61,21 @@ public class CheckoutServiceImpl implements CheckoutService {
         }
 
         LocalDateTime now = now();
-        // Đã có đơn PENDING còn hạn cùng cycle → trả lại đơn đó, không tạo đơn mới (không tính rate limit).
+        // Giá hiện tại của user (có thể đang được khuyến mãi lần nạp đầu).
+        PriceQuote price = pricingService.quote(accountId, cycle);
+
+        // Đã có đơn PENDING còn hạn cùng cycle VÀ cùng số tiền → trả lại đơn đó (không tính rate limit).
+        // Khác số tiền (bật/tắt khuyến mãi sau khi đơn được tạo) → hủy đơn cũ rồi tạo đơn mới.
         var reusable = orderRepository.findReusable(accountId, cycle, PaymentOrderStatus.PENDING,
                 now.plusSeconds(MIN_REUSE_REMAINING_SECONDS));
         if (reusable.isPresent()) {
-            return toResponse(reusable.get(), now);
+            PaymentOrder existing = reusable.get();
+            if (existing.getAmount() == price.amount()) {
+                return toResponse(existing, now);
+            }
+            orderRepository.cancelIfPending(existing.getId(), accountId, now, LocalDateTime.now());
+            log.info("Hủy đơn PENDING {} (giá cũ {}) vì giá hiện tại là {}",
+                    existing.getOrderCode(), existing.getAmount(), price.amount());
         }
 
         long created = redisSupported.incrementIfBelow(RedisKeys.checkoutRateLimitKey(accountId.toString()),
@@ -76,7 +89,9 @@ public class CheckoutServiceImpl implements CheckoutService {
                 .orderCode(newOrderCode())
                 .cycle(cycle)
                 .method(method)
-                .amount(billingConfig.amountOf(cycle))
+                .amount(price.amount())
+                .originalAmount(price.originalAmount())
+                .promoCode(price.promoCode())
                 .days(billingConfig.daysOf(cycle))
                 .status(PaymentOrderStatus.PENDING)
                 .expiresAt(now.plusMinutes(billingConfig.getCheckoutTtlMinutes()))
@@ -133,6 +148,7 @@ public class CheckoutServiceImpl implements CheckoutService {
         String note = OrderCodes.transferNote(order.getOrderCode());
         String accountNumber = billingConfig.getSepayAccountNumber();
         String bankCode = billingConfig.getSepayBankCode();
+        long original = order.getOriginalAmount() != null ? order.getOriginalAmount() : order.getAmount();
         long remaining = order.getStatus() == PaymentOrderStatus.PENDING
                 ? Math.max(0, Duration.between(now, order.getExpiresAt()).getSeconds())
                 : 0;
@@ -142,6 +158,9 @@ public class CheckoutServiceImpl implements CheckoutService {
                 .cycle(order.getCycle())
                 .method(order.getMethod())
                 .amount(order.getAmount())
+                .originalAmount(original)
+                .discountPercent(order.getPromoCode() == null || original <= 0 ? 0
+                        : (int) Math.round(100.0 * (original - order.getAmount()) / original))
                 .expiresAt(order.getExpiresAt().truncatedTo(ChronoUnit.SECONDS))
                 .expiresInSeconds(remaining)
                 .serverTime(now.truncatedTo(ChronoUnit.SECONDS))

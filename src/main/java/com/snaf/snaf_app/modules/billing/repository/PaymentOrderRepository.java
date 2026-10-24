@@ -111,6 +111,26 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, UUID
             """)
     int expireAllDue(@Param("now") LocalDateTime now, @Param("updatedAt") LocalDateTime updatedAt);
 
+    /** Account đã từng có đơn ở trạng thái này (kiểm tra đủ điều kiện giảm giá: PAID). */
+    boolean existsByAccountIdAndStatus(UUID accountId, PaymentOrderStatus status);
+
+    /**
+     * Khi 1 đơn của account vừa PAID: hủy các đơn PENDING KHÁC có promo_code (nếu để lại, user có thể
+     * trả tiếp đơn giảm giá thứ 2). Không clearAutomatically vì caller (settle) còn entity đang quản lý
+     * chưa xong; flushAutomatically để đơn PAID được ghi trước.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("""
+            update PaymentOrder o
+            set o.status = com.snaf.snaf_app.modules.billing.enums.PaymentOrderStatus.CANCELED,
+                o.canceledAt = :now, o.updatedAt = :updatedAt
+            where o.accountId = :accountId and o.id <> :paidOrderId
+              and o.promoCode is not null
+              and o.status = com.snaf.snaf_app.modules.billing.enums.PaymentOrderStatus.PENDING
+            """)
+    int cancelOtherPendingPromoOrders(@Param("accountId") UUID accountId, @Param("paidOrderId") UUID paidOrderId,
+                                      @Param("now") LocalDateTime now, @Param("updatedAt") LocalDateTime updatedAt);
+
     /** PENDING → CANCELED có điều kiện (không đụng đơn đã PAID/EXPIRED/CANCELED). */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""

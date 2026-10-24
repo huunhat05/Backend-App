@@ -121,6 +121,13 @@ public class SepayPaymentProcessor {
         order.setPaidAt(LocalDateTime.now(DateUtils.VN_ZONE));
         order.setSepayTransactionId(tx.getSepayId());
         tx.setOrderId(order.getId());
+        // Đã mua → không còn đủ điều kiện giảm giá lần đầu: hủy các đơn PENDING khác đang mang mã KM.
+        LocalDateTime now = LocalDateTime.now(DateUtils.VN_ZONE);
+        int canceled = orderRepository.cancelOtherPendingPromoOrders(order.getAccountId(), order.getId(), now, now);
+        if (canceled > 0) {
+            log.info("Hủy {} đơn PENDING có khuyến mãi của account {} sau khi đơn {} PAID",
+                    canceled, order.getAccountId(), order.getOrderCode());
+        }
         entitlementService.grant(order.getAccountId(), order.getDays(), SubscriptionSource.PAYMENT,
                 truncate(note, NOTE_MAX_LENGTH));
     }

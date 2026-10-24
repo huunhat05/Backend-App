@@ -50,6 +50,14 @@ public class PaymentOrder extends BaseEntity {
     @Column(name = "amount", nullable = false)
     private long amount;
 
+    /** Giá gốc trước khuyến mãi (VND). NULL ở đơn cũ → coi bằng amount. */
+    @Column(name = "original_amount")
+    private Long originalAmount;
+
+    /** Mã khuyến mãi đã áp dụng (null nếu không có). */
+    @Column(name = "promo_code", length = 50)
+    private String promoCode;
+
     /** Số ngày Pro được cấp khi thanh toán thành công. */
     @Column(name = "days", nullable = false)
     private int days;

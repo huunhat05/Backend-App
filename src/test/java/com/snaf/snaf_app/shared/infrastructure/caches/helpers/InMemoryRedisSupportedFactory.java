@@ -2,11 +2,14 @@ package com.snaf.snaf_app.shared.infrastructure.caches.helpers;
 
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 
@@ -34,6 +37,16 @@ public final class InMemoryRedisSupportedFactory {
         Map<String, Set<String>> setStore = new ConcurrentHashMap<>();
 
         RedisSupported redis = mock(RedisSupported.class);
+
+        lenient().when(redis.executeStringScript(anyString(), anyList(), any(String[].class)))
+                .thenAnswer(inv -> {
+                    String[] args = (String[]) inv.getRawArguments()[2];
+                    List<String> keys = inv.getArgument(1);
+                    // Match Redis's single-threaded atomic script boundary. TTL remains out of scope.
+                    synchronized (store) {
+                        return refreshTransition(store, setStore, keys, args);
+                    }
+                });
 
         lenient().doAnswer(inv -> {
             store.put(inv.getArgument(0), inv.getArgument(1));
@@ -97,5 +110,83 @@ public final class InMemoryRedisSupportedFactory {
         lenient().when(redis.getSet(anyString())).thenAnswer(inv -> setStore.get((String) inv.getArgument(0)));
 
         return redis;
+    }
+
+    private static String refreshTransition(Map<String, String> store, Map<String, Set<String>> sets,
+                                            List<String> keys, String[] args) {
+        String operation = args[0];
+        String nextHash = args[1];
+        String account = args[2];
+        String family = args[3];
+        String tokenPrefix = args[5];
+        String familyPrefix = args[6];
+        String accountPrefix = args[7];
+        if (operation.equals("REVOKE_ALL")) {
+            Set<String> families = sets.get(accountPrefix + account);
+            if (families != null) {
+                for (String id : new LinkedHashSet<>(families)) {
+                    revokeFamily(store, sets, id, tokenPrefix, familyPrefix, accountPrefix);
+                }
+            }
+            sets.remove(accountPrefix + account);
+            return "OK";
+        }
+        if (!operation.equals("ISSUE")) {
+            String value = store.get(keys.get(0));
+            String[] parts = value == null ? new String[0] : value.split(":", -1);
+            if (parts.length != 2 || !validAccount(parts[0]) || parts[1].isEmpty()) {
+                String usedFamily = store.get(keys.get(1));
+                if (usedFamily != null) {
+                    revokeFamily(store, sets, usedFamily, tokenPrefix, familyPrefix, accountPrefix);
+                    if (operation.equals("ROTATE")) return "REUSED:" + usedFamily;
+                }
+                store.remove(keys.get(0));
+                return "INVALID";
+            }
+            account = parts[0];
+            family = parts[1];
+            if (operation.equals("REVOKE")) {
+                revokeFamily(store, sets, family, tokenPrefix, familyPrefix, accountPrefix);
+                store.remove(keys.get(0));
+                Set<String> index = sets.get(accountPrefix + account);
+                if (index != null) index.remove(family);
+                return "OK";
+            }
+            if (!args[8].equals(store.get(familyPrefix + family))) {
+                store.remove(keys.get(0));
+                return "INVALID";
+            }
+        }
+        if (operation.equals("ROTATE")) {
+            store.remove(keys.get(0));
+            store.put(keys.get(1), family);
+        }
+        store.put(tokenPrefix + nextHash, account + ":" + family);
+        store.put(familyPrefix + family, nextHash);
+        sets.computeIfAbsent(accountPrefix + account, ignored -> new LinkedHashSet<>()).add(family);
+        return "OK:" + account;
+    }
+
+    private static void revokeFamily(Map<String, String> store, Map<String, Set<String>> sets,
+                                     String family, String tokenPrefix, String familyPrefix, String accountPrefix) {
+        String active = store.remove(familyPrefix + family);
+        if (active == null) return;
+        String value = store.remove(tokenPrefix + active);
+        if (value == null) return;
+        String[] parts = value.split(":", -1);
+        if (parts.length != 2) return;
+        Set<String> index = sets.get(accountPrefix + parts[0]);
+        if (index != null) {
+            index.remove(family);
+            if (index.isEmpty()) sets.remove(accountPrefix + parts[0]);
+        }
+    }
+
+    private static boolean validAccount(String value) {
+        try {
+            return java.util.UUID.fromString(value).toString().equalsIgnoreCase(value);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 }

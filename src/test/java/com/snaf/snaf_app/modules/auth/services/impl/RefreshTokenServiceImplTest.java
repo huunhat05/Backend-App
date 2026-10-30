@@ -21,6 +21,94 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class RefreshTokenServiceImplTest {
 
+    @Test
+    void rotate_existingRedisSessionWithoutAccountIndex_preservesSessionAndIndexesFamily() throws Exception {
+        RedisSupported legacy = InMemoryRedisSupportedFactory.create();
+        var service = new RefreshTokenServiceImpl(legacy);
+        String token = "previously-issued-refresh-token";
+        String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(token.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        String family = UUID.randomUUID().toString();
+        legacy.set("refreshToken:" + hash, accountId + ":" + family, 1209600L);
+        legacy.set("refreshToken:family:" + family, hash, 1209600L);
+        String rotated = service.rotate(token).newToken();
+        assertThat(service.peekAccountId(rotated)).contains(accountId);
+        service.revokeAllForAccount(accountId);
+        assertThatThrownBy(() -> service.rotate(rotated)).isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void revoke_rotatedOriginalToken_revokesCurrentDescendant() {
+        String original = refreshTokenService.issue(accountId);
+        String current = refreshTokenService.rotate(original).newToken();
+        refreshTokenService.revoke(original);
+        assertThatThrownBy(() -> refreshTokenService.rotate(current)).isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void concurrentRotation_sameToken_hasOneWinnerAndReplayRevokesWinner() throws Exception {
+        String token = refreshTokenService.issue(accountId);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<String> rotate = () -> {
+                start.await();
+                try { return refreshTokenService.rotate(token).newToken(); }
+                catch (ApiException e) { return null; }
+            };
+            var first = pool.submit(rotate);
+            var second = pool.submit(rotate);
+            start.countDown();
+            var results = new java.util.ArrayList<String>();
+            results.add(first.get(5, java.util.concurrent.TimeUnit.SECONDS));
+            results.add(second.get(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertThat(results.stream().filter(java.util.Objects::nonNull).toList()).hasSize(1);
+            String winner = results.stream().filter(java.util.Objects::nonNull).findFirst().orElseThrow();
+            assertThatThrownBy(() -> refreshTokenService.rotate(winner)).isInstanceOf(ApiException.class);
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void concurrentLogoutAndRotation_cannotResurrectFamily() throws Exception {
+        String token = refreshTokenService.issue(accountId);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var rotation = pool.submit(() -> {
+                start.await();
+                try { return refreshTokenService.rotate(token).newToken(); }
+                catch (ApiException e) { return null; }
+            });
+            var logout = pool.submit(() -> {
+                start.await();
+                refreshTokenService.revoke(token);
+                return true;
+            });
+            start.countDown();
+            String rotated = rotation.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(logout.get(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(() -> refreshTokenService.rotate(token)).isInstanceOf(ApiException.class);
+            if (rotated != null) {
+                assertThatThrownBy(() -> refreshTokenService.rotate(rotated)).isInstanceOf(ApiException.class);
+            }
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void concurrentLogins_areAllIndexedForAccountRevocation() throws Exception {
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            var logins = new java.util.ArrayList<java.util.concurrent.Future<String>>();
+            for (int i = 0; i < 24; i++) logins.add(pool.submit(() -> refreshTokenService.issue(accountId)));
+            var tokens = new java.util.ArrayList<String>();
+            for (var login : logins) tokens.add(login.get(5, java.util.concurrent.TimeUnit.SECONDS));
+            refreshTokenService.revokeAllForAccount(accountId);
+            for (String token : tokens) {
+                assertThatThrownBy(() -> refreshTokenService.rotate(token)).isInstanceOf(ApiException.class);
+            }
+        } finally { pool.shutdownNow(); }
+    }
+
     private RefreshTokenServiceImpl refreshTokenService;
     private UUID accountId;
 

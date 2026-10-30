@@ -15,192 +15,174 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HexFormat;
-import java.util.LinkedHashSet;
-import java.util.Set;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
-/**
- * Refresh token rotation + reuse detection (token family) theo OAuth 2.0 Security BCP (RFC 9700).
- *
- * Cấu trúc Redis:
- * - refreshToken:&lt;hash&gt;        → "accountId:familyId"  (token đang sống)
- * - refreshToken:used:&lt;hash&gt;   → familyId             (token đã rotate, giữ lại để phát hiện replay)
- * - refreshToken:family:&lt;id&gt;   → hash token đang sống (mỗi family chỉ có đúng 1 token sống)
- *
- * Token "đã dùng" mà bị dùng lại → chắc chắn có 2 bên cùng giữ token (bị trộm)
- * → revoke cả family, cả 2 bên phải đăng nhập lại bằng password.
- */
+/** Rotation and replay detection using the existing token, used-token, family and account keys. */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class RefreshTokenServiceImpl implements RefreshTokenService {
-
     private static final SecureRandom RANDOM = new SecureRandom();
-    private static final int TOKEN_BYTES = 32; // 256 bit entropy
-    private static final String VALUE_SEPARATOR = ":"; // UUID không chứa ':' nên dùng làm separator an toàn
-
     private final RedisSupported redis;
+
+    // All family mutations share one Redis atomic boundary. This targets the configured standalone
+    // Redis: the legacy keys do not share a Redis Cluster hash slot. Keep used markers unchanged.
+    private static final String TOKEN_SCRIPT = """
+            local op, nextHash, account, family = ARGV[1], ARGV[2], ARGV[3], ARGV[4]
+            local ttl = tonumber(ARGV[5])
+            local tokenPrefix, familyPrefix, accountPrefix = ARGV[6], ARGV[7], ARGV[8]
+            local function parts(value)
+                if not value then return nil, nil end
+                local owner, id = string.match(value, '^([^:]+):([^:]+)$')
+                if not owner or not string.match(owner,
+                    '^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$') then
+                    return nil, nil
+                end
+                return owner, id
+            end
+            local function checkIndex(owner)
+                local kind = redis.call('TYPE', accountPrefix .. owner).ok
+                if kind ~= 'none' and kind ~= 'set' then
+                    error('Invalid refresh token account index type')
+                end
+            end
+            local function revokeFamily(id)
+                local familyKey = familyPrefix .. id
+                local active = redis.call('GET', familyKey)
+                local owner = nil
+                if active then
+                    owner = parts(redis.call('GET', tokenPrefix .. active))
+                    if owner then checkIndex(owner) end
+                end
+                if active then redis.call('DEL', tokenPrefix .. active) end
+                redis.call('DEL', familyKey)
+                if owner then redis.call('SREM', accountPrefix .. owner, id) end
+            end
+            if op == 'REVOKE_ALL' then
+                checkIndex(account)
+                local families = redis.call('SMEMBERS', accountPrefix .. account)
+                local activeHashes = {}
+                -- Preflight reads prevent malformed Redis types causing partial revocation.
+                for _, id in ipairs(families) do
+                    local active = redis.call('GET', familyPrefix .. id)
+                    if active then table.insert(activeHashes, active) end
+                end
+                for _, active in ipairs(activeHashes) do redis.call('DEL', tokenPrefix .. active) end
+                for _, id in ipairs(families) do redis.call('DEL', familyPrefix .. id) end
+                redis.call('DEL', accountPrefix .. account)
+                return 'OK'
+            end
+            if op ~= 'ISSUE' then
+                local value = redis.call('GET', KEYS[1])
+                account, family = parts(value)
+                if not account then
+                    family = redis.call('GET', KEYS[2])
+                    if family then
+                        revokeFamily(family)
+                        if op == 'ROTATE' then return 'REUSED:' .. family end
+                    end
+                    if value then redis.call('DEL', KEYS[1]) end
+                    return 'INVALID'
+                end
+                if op == 'REVOKE' then
+                    checkIndex(account)
+                    revokeFamily(family)
+                    redis.call('DEL', KEYS[1])
+                    redis.call('SREM', accountPrefix .. account, family)
+                    return 'OK'
+                end
+                -- A deleted family cannot be recreated by an in-flight refresh.
+                if redis.call('GET', familyPrefix .. family) ~= ARGV[9] then
+                    redis.call('DEL', KEYS[1])
+                    return 'INVALID'
+                end
+            end
+            checkIndex(account)
+            local nextKey = tokenPrefix .. nextHash
+            if redis.call('EXISTS', nextKey) == 1 then error('Refresh token hash collision') end
+            if op == 'ROTATE' then
+                redis.call('DEL', KEYS[1])
+                redis.call('SET', KEYS[2], family, 'EX', ttl)
+            end
+            redis.call('SET', nextKey, account .. ':' .. family, 'EX', ttl)
+            redis.call('SET', familyPrefix .. family, nextHash, 'EX', ttl)
+            redis.call('SADD', accountPrefix .. account, family)
+            redis.call('EXPIRE', accountPrefix .. account, ttl)
+            return 'OK:' .. account
+            """;
 
     @Override
     public String issue(UUID accountId) {
-        // Login mới = family mới
-        return issueInFamily(accountId.toString(), UUID.randomUUID().toString());
+        String token = newToken();
+        String hash = sha256(token);
+        String result = mutate("ISSUE", hash, hash, accountId.toString(), UUID.randomUUID().toString());
+        if (!result.equals("OK:" + accountId)) throw new IllegalStateException("Refresh token issue failed");
+        return token;
     }
 
     @Override
     public RotatedToken rotate(String rawToken) {
-        String hash = sha256(rawToken);
-        String value = redis.get(RedisKeys.refreshTokenKey(hash));
-
-        if (value == null) {
-            detectReuse(hash); // token "đã dùng" bị replay → revoke family + throw
+        String nextToken = newToken();
+        String result = mutate("ROTATE", sha256(rawToken), sha256(nextToken), "", "");
+        if (result.startsWith("REUSED:")) {
+            log.warn("Refresh token reuse detected; revoked family {}", result.substring(7));
+            throw new ApiException(ErrorCode.TOKEN_INVALID,
+                    "Phát hiện refresh token bị dùng lại. Toàn bộ phiên liên quan đã bị thu hồi, vui lòng đăng nhập lại");
+        }
+        if (!result.startsWith("OK:")) {
             throw new ApiException(ErrorCode.TOKEN_INVALID, "Refresh token không hợp lệ hoặc đã hết hạn");
         }
-
-        String[] parts = value.split(VALUE_SEPARATOR);
-        if (parts.length != 2) {
-            // Dữ liệu format cũ / hỏng → không tin, bắt đăng nhập lại
-            redis.delete(RedisKeys.refreshTokenKey(hash));
-            throw new ApiException(ErrorCode.TOKEN_INVALID, "Refresh token không hợp lệ hoặc đã hết hạn");
-        }
-        String accountId = parts[0];
-        String familyId = parts[1];
-
-        // Rotate: token cũ chuyển sang "đã dùng" (không xóa hẳn — giữ dấu vết để phát hiện replay)
-        redis.delete(RedisKeys.refreshTokenKey(hash));
-        redis.set(RedisKeys.refreshTokenUsedKey(hash), familyId, RedisKeys.TTL_REFRESH_TOKEN);
-
-        String newToken = issueInFamily(accountId, familyId);
-        return new RotatedToken(UUID.fromString(accountId), newToken);
+        return new RotatedToken(UUID.fromString(result.substring(3)), nextToken);
     }
 
     @Override
-    public java.util.Optional<UUID> peekAccountId(String rawToken) {
+    public Optional<UUID> peekAccountId(String rawToken) {
         String value = redis.get(RedisKeys.refreshTokenKey(sha256(rawToken)));
-        if (value == null) {
-            return java.util.Optional.empty();
-        }
-        String[] parts = value.split(VALUE_SEPARATOR);
-        if (parts.length != 2) {
-            return java.util.Optional.empty();
-        }
+        if (value == null) return Optional.empty();
+        String[] parts = value.split(":", -1);
+        if (parts.length != 2) return Optional.empty();
         try {
-            return java.util.Optional.of(UUID.fromString(parts[0]));
+            return Optional.of(UUID.fromString(parts[0]));
         } catch (IllegalArgumentException e) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
     }
 
     @Override
     public void revoke(String rawToken) {
-        String hash = sha256(rawToken);
-        String value = redis.get(RedisKeys.refreshTokenKey(hash));
-
-        if (value != null) {
-            String[] parts = value.split(VALUE_SEPARATOR);
-            if (parts.length == 2) {
-                revokeFamily(parts[1]); // logout = kết thúc cả phiên đăng nhập
-                removeFamilyFromAccountIndex(parts[0], parts[1]);
-            }
-        }
-        redis.delete(RedisKeys.refreshTokenKey(hash));
+        mutate("REVOKE", sha256(rawToken), "", "", "");
     }
 
-    /**
-     * Thu hồi toàn bộ family (mọi thiết bị) đang sống của 1 account — dùng khi reset-password
-     * (B2/B3). Xem giới hạn "token phát hành trước khi tính năng này tồn tại" ở javadoc interface.
-     */
     @Override
     public void revokeAllForAccount(UUID accountId) {
-        String indexKey = RedisKeys.refreshTokenAccountKey(accountId.toString());
-        Set<String> familyIds = redis.getSet(indexKey);
-        if (familyIds != null) {
-            for (String familyId : familyIds) {
-                revokeFamily(familyId); // idempotent — family đã chết trước đó (vd đã logout) vẫn an toàn
-            }
-        }
-        redis.delete(indexKey);
+        mutate("REVOKE_ALL", "", "", accountId.toString(), "");
     }
 
-    /** Sinh token mới trong family: lưu hash → "accountId:familyId", cập nhật token sống của family. */
-    private String issueInFamily(String accountId, String familyId) {
-        byte[] bytes = new byte[TOKEN_BYTES];
+    private String mutate(String operation, String hash, String nextHash, String account, String family) {
+        String result = redis.executeStringScript(TOKEN_SCRIPT,
+                List.of(RedisKeys.refreshTokenKey(hash), RedisKeys.refreshTokenUsedKey(hash)),
+                operation, nextHash, account, family, Long.toString(RedisKeys.TTL_REFRESH_TOKEN),
+                RedisKeys.refreshTokenKey(""), RedisKeys.refreshTokenFamilyKey(""),
+                RedisKeys.refreshTokenAccountKey(""), hash);
+        // Transport failures never count as a successful logout or rotation.
+        if (result == null) throw new IllegalStateException("Redis returned no refresh token transition result");
+        return result;
+    }
+
+    private static String newToken() {
+        byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
-        String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        String hash = sha256(rawToken);
-
-        // Chỉ lưu hash: lỡ Redis bị dump cũng không lộ token dùng được
-        redis.set(RedisKeys.refreshTokenKey(hash), accountId + VALUE_SEPARATOR + familyId, RedisKeys.TTL_REFRESH_TOKEN);
-        redis.set(RedisKeys.refreshTokenFamilyKey(familyId), hash, RedisKeys.TTL_REFRESH_TOKEN);
-        addFamilyToAccountIndex(accountId, familyId);
-
-        return rawToken;
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
-    /**
-     * Ghi familyId vào chỉ mục {@code refreshToken:account:<accountId>} (dùng cho
-     * revokeAllForAccount) — gọi ở CẢ issue() lẫn rotate() (cùng đi qua issueInFamily), TTL của
-     * chỉ mục luôn được làm mới = TTL_REFRESH_TOKEN mỗi lần gọi. Không dùng thao tác set-cộng-dồn
-     * nguyên tử của Redis thật (RedisSupported chỉ có setSet ghi đè toàn bộ) nên đọc-sửa-ghi lại —
-     * chấp nhận được vì đây không phải đường găng bảo mật (chỉ ảnh hưởng tới việc revoke-all sau
-     * này thấy family hay không, không ảnh hưởng gì tới rotate/reuse-detection).
-     */
-    private void addFamilyToAccountIndex(String accountId, String familyId) {
-        String indexKey = RedisKeys.refreshTokenAccountKey(accountId);
-        Set<String> current = redis.getSet(indexKey);
-        Set<String> updated = current != null ? new LinkedHashSet<>(current) : new LinkedHashSet<>();
-        updated.add(familyId);
-        redis.setSet(indexKey, updated, RedisKeys.TTL_REFRESH_TOKEN);
-    }
-
-    /** Gỡ familyId khỏi chỉ mục account khi family đó bị revoke qua đường 1-token (logout). */
-    private void removeFamilyFromAccountIndex(String accountId, String familyId) {
-        String indexKey = RedisKeys.refreshTokenAccountKey(accountId);
-        Set<String> current = redis.getSet(indexKey);
-        if (current == null || !current.contains(familyId)) {
-            return;
-        }
-        Set<String> updated = new LinkedHashSet<>(current);
-        updated.remove(familyId);
-        if (updated.isEmpty()) {
-            redis.delete(indexKey);
-        } else {
-            redis.setSet(indexKey, updated, RedisKeys.TTL_REFRESH_TOKEN);
-        }
-    }
-
-    /**
-     * Token không còn sống — kiểm tra có phải token "đã dùng" bị replay không.
-     * Nếu đúng → có 2 bên cùng giữ token (bị trộm) → revoke toàn bộ family.
-     */
-    private void detectReuse(String hash) {
-        String familyId = redis.get(RedisKeys.refreshTokenUsedKey(hash));
-        if (familyId == null) {
-            return; // token chưa từng tồn tại / đã hết hạn tự nhiên — không phải replay
-        }
-
-        revokeFamily(familyId);
-        log.warn("Phát hiện refresh token bị dùng lại — đã revoke toàn bộ family {}", familyId);
-        throw new ApiException(ErrorCode.TOKEN_INVALID,
-                "Phát hiện refresh token bị dùng lại. Toàn bộ phiên liên quan đã bị thu hồi, vui lòng đăng nhập lại");
-    }
-
-    /** Revoke cả family: xóa token đang sống + key family. */
-    private void revokeFamily(String familyId) {
-        String activeHash = redis.get(RedisKeys.refreshTokenFamilyKey(familyId));
-        if (activeHash != null) {
-            redis.delete(RedisKeys.refreshTokenKey(activeHash));
-        }
-        redis.delete(RedisKeys.refreshTokenFamilyKey(familyId));
-    }
-
-    private String sha256(String input) {
+    private static String sha256(String input) {
         try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(input.getBytes(StandardCharsets.UTF_8)));
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(input.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {
-            // SHA-256 luôn có sẵn trong JDK, không bao giờ xảy ra
-            throw new IllegalStateException("SHA-256 không khả dụng", e);
+            throw new IllegalStateException("SHA-256 unavailable", e);
         }
     }
 }

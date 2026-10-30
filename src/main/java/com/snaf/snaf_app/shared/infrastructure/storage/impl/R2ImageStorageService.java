@@ -5,6 +5,8 @@ import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
@@ -117,11 +119,15 @@ public class R2ImageStorageService implements ImageStorageService {
 
     @Override
     public String promoteToMeal(UUID accountIdOwner, String tmpKey) {
-        return promote(accountIdOwner, tmpKey, "meals");
+        return promote(accountIdOwner, tmpKey, "meals", true);
     }
 
     @Override
     public String promote(UUID accountIdOwner, String tmpKey, String folder) {
+        return promote(accountIdOwner, tmpKey, folder, false);
+    }
+
+    private String promote(UUID accountIdOwner, String tmpKey, String folder, boolean deferMealCleanup) {
         if (!enabled || !StringUtils.hasText(tmpKey)) {
             return null;
         }
@@ -138,7 +144,26 @@ public class R2ImageStorageService implements ImageStorageService {
             log.warn("Copy ảnh từ {} sang {} trên R2 thất bại: {}", tmpKey, newKey, ex.toString());
             return null;
         }
-        delete(tmpKey);
+        if (deferMealCleanup && TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            // Preserve the uploaded input until the meal AND replay snapshot have committed.
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    delete(tmpKey);
+                }
+
+                @Override
+                public void afterCompletion(int status) {
+                    if (status == TransactionSynchronization.STATUS_ROLLED_BACK) {
+                        // Best effort; delete logs storage failures. Keep tmpKey available for retry.
+                        delete(newKey);
+                    }
+                }
+            });
+        } else {
+            delete(tmpKey);
+        }
         return newKey;
     }
 

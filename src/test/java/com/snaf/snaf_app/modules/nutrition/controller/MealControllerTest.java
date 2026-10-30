@@ -6,6 +6,7 @@ import com.snaf.snaf_app.modules.nutrition.dto.response.NutritionDayResponse;
 import com.snaf.snaf_app.modules.nutrition.enums.MealSource;
 import com.snaf.snaf_app.modules.nutrition.enums.MealType;
 import com.snaf.snaf_app.modules.nutrition.services.MealService;
+import com.snaf.snaf_app.modules.nutrition.services.MealIdempotencyService;
 import com.snaf.snaf_app.shared.common.dto.MacroTotals;
 import com.snaf.snaf_app.shared.common.exception.ApiException;
 import com.snaf.snaf_app.shared.common.exception.ErrorCode;
@@ -84,6 +85,9 @@ class MealControllerTest {
 
     @MockitoBean
     private MealService mealService;
+
+    @MockitoBean
+    private MealIdempotencyService mealIdempotencyService;
 
     @MockitoBean
     private EntitlementService entitlementService;

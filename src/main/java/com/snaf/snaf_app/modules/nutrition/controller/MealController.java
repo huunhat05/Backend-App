@@ -9,6 +9,7 @@ import com.snaf.snaf_app.modules.nutrition.dto.response.MealResponse;
 import com.snaf.snaf_app.modules.nutrition.dto.response.NutritionDayResponse;
 import com.snaf.snaf_app.modules.nutrition.dto.response.NutritionMonthResponse;
 import com.snaf.snaf_app.modules.nutrition.services.MealService;
+import com.snaf.snaf_app.modules.nutrition.services.MealIdempotencyService;
 import com.snaf.snaf_app.shared.common.dto.MealScore;
 import com.snaf.snaf_app.shared.common.response.ApiResponse;
 import jakarta.validation.Valid;
@@ -22,6 +23,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -40,6 +42,7 @@ import java.util.UUID;
 public class MealController {
 
     private final MealService mealService;
+    private final MealIdempotencyService mealIdempotencyService;
 
     /**
      * `date` nhận String thô (không phải @RequestParam LocalDate) — parse/validate thủ công
@@ -103,8 +106,11 @@ public class MealController {
     @PostMapping("/meals")
     public ResponseEntity<ApiResponse<MealResponse>> addMealItems(
             @AuthenticationPrincipal UUID accountId,
-            @Valid @RequestBody AddMealItemsRequest request) {
-        MealResponse result = mealService.addMealItems(accountId, request);
+            @Valid @RequestBody AddMealItemsRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        MealResponse result = idempotencyKey == null
+                ? mealService.addMealItems(accountId, request)
+                : mealIdempotencyService.addMealItems(accountId, request, idempotencyKey);
 
         return ResponseEntity.ok(ApiResponse.<MealResponse>builder()
                 .message("Thêm món ăn thành công.")

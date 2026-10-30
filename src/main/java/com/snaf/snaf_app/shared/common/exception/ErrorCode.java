@@ -7,6 +7,7 @@ import org.springframework.http.HttpStatus;
 public enum ErrorCode {
 
     // ── System ──────────────────────────────────────────────────
+    IDEMPOTENCY_CONFLICT("idempotency_conflict", HttpStatus.CONFLICT, "Idempotency-Key was already used with a different request"),
     INTERNAL_SERVER_ERROR("internal_server_error", HttpStatus.INTERNAL_SERVER_ERROR, "Lỗi hệ thống"),
     VALIDATION_ERROR     ("validation_error",      HttpStatus.BAD_REQUEST,           "Dữ liệu không hợp lệ"),
     INVALID_FORMAT       ("invalid_format",        HttpStatus.BAD_REQUEST,           "Sai định dạng JSON"),

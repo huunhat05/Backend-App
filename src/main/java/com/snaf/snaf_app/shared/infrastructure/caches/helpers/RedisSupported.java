@@ -16,6 +16,11 @@ public class RedisSupported {
 
     private final StringRedisTemplate redisTemplate;
 
+    /** Execute one atomic transition; Redis and transport errors propagate to the caller. */
+    public String executeStringScript(String script, List<String> keys, String... arguments) {
+        return redisTemplate.execute(new DefaultRedisScript<>(script, String.class), keys, (Object[]) arguments);
+    }
+
     // Check-then-increment nguyên tử: chỉ INCR khi counter < limit (lần bị từ chối KHÔNG tăng);
     // đặt TTL khi key mới tạo. Trả -1 nếu đã chạm hạn mức.
     private static final DefaultRedisScript<Long> CONSUME_SCRIPT = new DefaultRedisScript<>("""

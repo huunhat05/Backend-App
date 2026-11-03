@@ -2,6 +2,7 @@ package com.snaf.snaf_app.modules.campaign.services.impl;
 
 import com.snaf.snaf_app.modules.auth.dto.request.AttributionRequest;
 import com.snaf.snaf_app.modules.auth.entity.Account;
+import com.snaf.snaf_app.modules.campaign.entity.Campaign;
 import com.snaf.snaf_app.modules.campaign.enums.CampaignPlatform;
 import com.snaf.snaf_app.modules.campaign.repository.CampaignRepository;
 import com.snaf.snaf_app.modules.campaign.repository.CampaignTrackingRepository;
@@ -10,6 +11,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
@@ -35,13 +38,44 @@ public class CampaignAttributionServiceImpl implements CampaignAttributionServic
             account.setAcqMedium(clean(attribution.getMedium()));
             account.setAcqCampaign(clean(attribution.getCampaign()));
 
-            if (resolveByClick(account, attribution.getClickId())) {
-                return;
+            if (resolveCampaign(account, attribution)) {
+                account.setAcqAttributedAt(LocalDateTime.now(ZoneOffset.UTC));
             }
-            resolveBySlugAndSource(account, attribution);
         } catch (Exception ex) {
             log.warn("Bỏ qua attribution do lỗi: {}", ex.getMessage());
         }
+    }
+
+    @Override
+    public boolean applyOnLogin(Account account, AttributionRequest attribution) {
+        if (account == null || attribution == null || account.getAcqCampaignId() != null) {
+            return false; // first-touch: đã có chiến dịch thì không đụng gì
+        }
+        try {
+            // Resolve vào bản tạm: không khớp chiến dịch thì account giữ nguyên (kể cả utm thô).
+            Account probe = new Account();
+            if (!resolveCampaign(probe, attribution)) {
+                return false;
+            }
+            account.setAcqCampaignId(probe.getAcqCampaignId());
+            account.setAcqPlatform(probe.getAcqPlatform());
+            account.setAcqClickId(probe.getAcqClickId());
+            account.setAcqSource(clean(attribution.getSource()));
+            account.setAcqMedium(clean(attribution.getMedium()));
+            account.setAcqCampaign(clean(attribution.getCampaign()));
+            account.setAcqViaLogin(true);
+            account.setAcqAttributedAt(LocalDateTime.now(ZoneOffset.UTC));
+            return true;
+        } catch (Exception ex) {
+            log.warn("Bỏ qua attribution khi đăng nhập do lỗi: {}", ex.getMessage());
+            return false;
+        }
+    }
+
+    /** Tra chiến dịch: clickId trước, không có thì slug + source. true nếu khớp (đã set campaign/platform lên account). */
+    private boolean resolveCampaign(Account account, AttributionRequest attribution) {
+        return resolveByClick(account, attribution.getClickId())
+                || resolveBySlugAndSource(account, attribution);
     }
 
     private boolean resolveByClick(Account account, String rawClickId) {
@@ -59,16 +93,19 @@ public class CampaignAttributionServiceImpl implements CampaignAttributionServic
         return true;
     }
 
-    private void resolveBySlugAndSource(Account account, AttributionRequest attribution) {
+    private boolean resolveBySlugAndSource(Account account, AttributionRequest attribution) {
         String slug = clean(attribution.getCampaign());
         Optional<CampaignPlatform> platform = CampaignPlatform.fromUtm(attribution.getSource());
         if (slug == null || platform.isEmpty()) {
-            return;
+            return false;
         }
-        campaignRepository.findBySlug(slug.toLowerCase(Locale.ROOT)).ifPresent(campaign -> {
-            account.setAcqCampaignId(campaign.getId());
-            account.setAcqPlatform(platform.get().name());
-        });
+        Optional<Campaign> campaign = campaignRepository.findBySlug(slug.toLowerCase(Locale.ROOT));
+        if (campaign.isEmpty()) {
+            return false;
+        }
+        account.setAcqCampaignId(campaign.get().getId());
+        account.setAcqPlatform(platform.get().name());
+        return true;
     }
 
     /** Trim, rỗng → null, cắt tối đa 100 ký tự. */

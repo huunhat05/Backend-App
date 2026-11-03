@@ -13,4 +13,12 @@ public interface CampaignAttributionService {
      * campaign (slug) + source (tên nền tảng viết thường) khớp thì dùng cặp đó. utm thô luôn được lưu (trim, ≤100).
      */
     void apply(Account account, AttributionRequest attribution);
+
+    /**
+     * Gán chiến dịch cho account ĐÃ TỒN TẠI khi đăng nhập (first-touch, không bao giờ ghi đè).
+     * Chỉ khi account chưa có chiến dịch VÀ attribution khớp một chiến dịch mới thay đổi account
+     * (campaign/platform/clickId, utm thô, acqViaLogin=true, acqAttributedAt=now UTC) và trả true;
+     * ngược lại không đổi gì và trả false. Không ném lỗi. Caller chịu trách nhiệm lưu account.
+     */
+    boolean applyOnLogin(Account account, AttributionRequest attribution);
 }

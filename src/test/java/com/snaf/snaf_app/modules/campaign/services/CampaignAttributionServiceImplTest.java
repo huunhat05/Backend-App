@@ -131,4 +131,95 @@ class CampaignAttributionServiceImplTest {
         assertThat(account.getAcqSource()).isNull();
         verifyNoInteractions(trackingRepository, campaignRepository);
     }
+
+    // ── applyOnLogin ──
+
+    @Test
+    void applyOnLogin_oldAccountWithoutCampaign_isAttributed() {
+        when(trackingRepository.findClickSource(clickId))
+                .thenReturn(Optional.of(new CampaignTrackingRepository.ClickSource(campaignIdFromClick, CampaignPlatform.TIKTOK)));
+        Account account = newAccount();
+
+        boolean applied = service.applyOnLogin(account, request(clickId.toString(), "tiktok", "social", "tet-sale"));
+
+        assertThat(applied).isTrue();
+        assertThat(account.getAcqCampaignId()).isEqualTo(campaignIdFromClick);
+        assertThat(account.getAcqPlatform()).isEqualTo("TIKTOK");
+        assertThat(account.getAcqClickId()).isEqualTo(clickId);
+        assertThat(account.getAcqSource()).isEqualTo("tiktok");
+        assertThat(account.getAcqCampaign()).isEqualTo("tet-sale");
+        assertThat(account.isAcqViaLogin()).isTrue();
+        assertThat(account.getAcqAttributedAt()).isNotNull();
+    }
+
+    @Test
+    void applyOnLogin_slugAndSource_isAttributed() {
+        UUID campaignId = UUID.randomUUID();
+        when(campaignRepository.findBySlug("promo"))
+                .thenReturn(Optional.of(Campaign.builder().id(campaignId).slug("promo").build()));
+        Account account = newAccount();
+
+        assertThat(service.applyOnLogin(account, request(null, "zalo", null, "promo"))).isTrue();
+
+        assertThat(account.getAcqCampaignId()).isEqualTo(campaignId);
+        assertThat(account.getAcqPlatform()).isEqualTo("ZALO");
+        assertThat(account.getAcqClickId()).isNull();
+        assertThat(account.isAcqViaLogin()).isTrue();
+    }
+
+    @Test
+    void applyOnLogin_existingCampaign_isNotOverwritten() {
+        UUID existing = UUID.randomUUID();
+        Account account = newAccount();
+        account.setAcqCampaignId(existing);
+        account.setAcqPlatform("FACEBOOK");
+
+        boolean applied = service.applyOnLogin(account, request(clickId.toString(), "tiktok", null, "x"));
+
+        assertThat(applied).isFalse();
+        assertThat(account.getAcqCampaignId()).isEqualTo(existing);
+        assertThat(account.getAcqPlatform()).isEqualTo("FACEBOOK");
+        assertThat(account.isAcqViaLogin()).isFalse();
+        assertThat(account.getAcqAttributedAt()).isNull();
+        verifyNoInteractions(trackingRepository, campaignRepository);
+    }
+
+    @Test
+    void applyOnLogin_nothingResolves_accountUnchangedIncludingRawUtm() {
+        when(trackingRepository.findClickSource(clickId)).thenReturn(Optional.empty());
+        Account account = newAccount();
+
+        boolean applied = service.applyOnLogin(account, request(clickId.toString(), "newsletter", "email", "unknown"));
+
+        assertThat(applied).isFalse();
+        assertThat(account.getAcqCampaignId()).isNull();
+        assertThat(account.getAcqSource()).isNull();
+        assertThat(account.getAcqMedium()).isNull();
+        assertThat(account.getAcqCampaign()).isNull();
+        assertThat(account.isAcqViaLogin()).isFalse();
+        assertThat(account.getAcqAttributedAt()).isNull();
+    }
+
+    @Test
+    void applyOnLogin_repositoryFailure_neverThrowsAndLeavesAccountUnchanged() {
+        when(trackingRepository.findClickSource(clickId)).thenThrow(new RuntimeException("db down"));
+        Account account = newAccount();
+
+        assertThat(service.applyOnLogin(account, request(clickId.toString(), "facebook", null, null))).isFalse();
+        assertThat(account.getAcqCampaignId()).isNull();
+        assertThat(account.isAcqViaLogin()).isFalse();
+    }
+
+    @Test
+    void apply_onCreate_resolved_setsAttributedAtButNotViaLogin() {
+        UUID campaignId = UUID.randomUUID();
+        when(campaignRepository.findBySlug("promo"))
+                .thenReturn(Optional.of(Campaign.builder().id(campaignId).slug("promo").build()));
+        Account account = newAccount();
+
+        service.apply(account, request(null, "zalo", null, "promo"));
+
+        assertThat(account.getAcqAttributedAt()).isNotNull();
+        assertThat(account.isAcqViaLogin()).isFalse();
+    }
 }

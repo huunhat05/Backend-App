@@ -223,6 +223,8 @@ public class AuthServiceImpl implements AuthService {
         // Đăng nhập thành công thật sự (đúng password + account hợp lệ) → mở lại bộ đếm throttle
         loginAttemptService.resetOnSuccess(email);
 
+        applyLoginAttribution(account, request.getAttribution(), true);
+
         log.info("Đăng nhập thành công: {}", email);
         return issueTokens(account);
     }
@@ -316,6 +318,7 @@ public class AuthServiceImpl implements AuthService {
             }
         } else {
             applyExistingAccountGoogleLink(account, googleId, name);
+            applyLoginAttribution(account, request.getAttribution(), false); // caller save ngay sau
             accountRepository.save(account);
         }
 
@@ -332,6 +335,23 @@ public class AuthServiceImpl implements AuthService {
             campaignAttributionService.apply(account, attribution);
         } catch (Exception ex) {
             log.warn("Bỏ qua attribution khi tạo account: {}", ex.getMessage());
+        }
+    }
+
+    /**
+     * Gán chiến dịch cho account CŨ khi đăng nhập (first-touch). Chỉ lưu khi có thay đổi;
+     * mọi lỗi chỉ log, không làm hỏng đăng nhập. save=false khi caller tự lưu ngay sau (Google).
+     */
+    private void applyLoginAttribution(Account account, AttributionRequest attribution, boolean save) {
+        if (attribution == null) {
+            return;
+        }
+        try {
+            if (campaignAttributionService.applyOnLogin(account, attribution) && save) {
+                accountRepository.save(account);
+            }
+        } catch (Exception ex) {
+            log.warn("Bỏ qua attribution khi đăng nhập: {}", ex.getMessage());
         }
     }
 

@@ -1,5 +1,6 @@
 package com.snaf.snaf_app.modules.auth.dto.request;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -23,4 +24,8 @@ public class LoginRequest {
 
     @NotBlank(message = "Mật khẩu không được để trống")
     private String password;
+
+    /** Nguồn từ link chiến dịch — chỉ dùng gán cho account cũ chưa có chiến dịch. */
+    @Valid
+    private AttributionRequest attribution;
 }

@@ -26,6 +26,8 @@ public class CampaignSummaryResponse {
     private long clicks;
     private long uniqueVisitors;
     private long signups;
+    /** Account cũ được gán chiến dịch lúc đăng nhập trong kỳ (không tính vào signups). */
+    private long returningUsers;
     private long proBuyers;
     private long revenue;
 }

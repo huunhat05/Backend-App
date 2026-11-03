@@ -69,6 +69,7 @@ public class AdminCampaignServiceImpl implements AdminCampaignService {
         Map<String, ClickStats> clicks = statsRepository.clicksByCampaign(null, range.fromUtc(), range.toUtc());
         Map<String, SignupStats> signups = statsRepository.signupsByCampaign(null, range.fromUtc(), range.toUtc());
         Map<String, BuyerStats> buyers = statsRepository.buyersByCampaign(null, range.fromVn(), range.toVn());
+        Map<String, Long> returning = statsRepository.returningByCampaign(null, range.fromUtc(), range.toUtc());
 
         List<CampaignSummaryResponse> result = new ArrayList<>(campaigns.size());
         for (Campaign c : campaigns) {
@@ -85,6 +86,7 @@ public class AdminCampaignServiceImpl implements AdminCampaignService {
                     .clicks(click.clicks())
                     .uniqueVisitors(click.uniqueVisitors())
                     .signups(signups.getOrDefault(key, NO_SIGNUPS).signups())
+                    .returningUsers(returning.getOrDefault(key, 0L))
                     .proBuyers(buyers.getOrDefault(key, NO_BUYERS).buyers())
                     .revenue(buyers.getOrDefault(key, NO_BUYERS).revenue())
                     .build());
@@ -180,6 +182,7 @@ public class AdminCampaignServiceImpl implements AdminCampaignService {
         Map<String, ClickStats> clicks = statsRepository.clicksByPlatform(cid, range.fromUtc(), range.toUtc());
         Map<String, SignupStats> signups = statsRepository.signupsByPlatform(cid, range.fromUtc(), range.toUtc());
         Map<String, BuyerStats> buyers = statsRepository.buyersByPlatform(cid, range.fromVn(), range.toVn());
+        Map<String, Long> returning = statsRepository.returningByPlatform(cid, range.fromUtc(), range.toUtc());
         long uniqueVisitors = statsRepository.uniqueVisitors(cid, range.fromUtc(), range.toUtc());
 
         Map<CampaignPlatform, String> codes = new LinkedHashMap<>();
@@ -188,7 +191,7 @@ public class AdminCampaignServiceImpl implements AdminCampaignService {
         }
 
         List<CampaignDetailResponse.PlatformItem> platforms = new ArrayList<>();
-        long totalClicks = 0, botClicks = 0, totalSignups = 0, verified = 0, proBuyers = 0, revenue = 0;
+        long totalClicks = 0, botClicks = 0, totalSignups = 0, totalReturning = 0, verified = 0, proBuyers = 0, revenue = 0;
         for (CampaignPlatform platform : CampaignPlatform.values()) {
             String key = platform.name();
             ClickStats click = clicks.getOrDefault(key, NO_CLICKS);
@@ -209,6 +212,7 @@ public class AdminCampaignServiceImpl implements AdminCampaignService {
                     .clicks(click.clicks())
                     .uniqueVisitors(click.uniqueVisitors())
                     .signups(signup.signups())
+                    .returningUsers(returning.getOrDefault(key, 0L))
                     .proBuyers(buyer.buyers())
                     .revenue(buyer.revenue())
                     .devices(devices)
@@ -218,6 +222,7 @@ public class AdminCampaignServiceImpl implements AdminCampaignService {
             totalClicks += click.clicks();
             botClicks += click.botClicks();
             totalSignups += signup.signups();
+            totalReturning += returning.getOrDefault(key, 0L);
             verified += signup.verified();
             proBuyers += buyer.buyers();
             revenue += buyer.revenue();
@@ -249,6 +254,7 @@ public class AdminCampaignServiceImpl implements AdminCampaignService {
                         .botClicks(botClicks)
                         .signups(totalSignups)
                         .verifiedSignups(verified)
+                        .returningUsers(totalReturning)
                         .proBuyers(proBuyers)
                         .revenue(revenue)
                         .build())

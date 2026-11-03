@@ -3,6 +3,8 @@ package com.snaf.snaf_app.modules.auth.services.impl;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
 import com.snaf.snaf_app.modules.auth.dto.request.AttributionRequest;
 import com.snaf.snaf_app.modules.auth.dto.request.GoogleLoginRequest;
+import com.snaf.snaf_app.modules.auth.dto.request.LoginRequest;
+import com.snaf.snaf_app.shared.infrastructure.flagsmith.MaintenanceState;
 import com.snaf.snaf_app.modules.auth.dto.request.RegisterRequest;
 import com.snaf.snaf_app.modules.auth.entity.Account;
 import com.snaf.snaf_app.modules.auth.entity.Role;
@@ -52,6 +54,7 @@ class AuthServiceImplAttributionTest {
     @Mock private GoogleTokenService googleTokenService;
     @Mock private LoginAttemptService loginAttemptService;
     @Mock private CampaignAttributionService campaignAttributionService;
+    @Mock private MaintenanceState maintenanceState;
 
     @InjectMocks
     private AuthServiceImpl authService;
@@ -110,7 +113,7 @@ class AuthServiceImplAttributionTest {
     }
 
     @Test
-    void googleLogin_existingAccount_ignoresAttribution() {
+    void googleLogin_existingAccount_doesNotUseCreateTimeApply_butUsesLoginAttribution() {
         Account existing = Account.builder().id(UUID.randomUUID()).email("old@user.com").passwordHash("h")
                 .status(AccountStatus.ACTIVE).googleId("gid-1").roles(Set.of()).build();
         when(googleTokenService.verify("tok")).thenReturn(payload("old@user.com"));
@@ -122,6 +125,82 @@ class AuthServiceImplAttributionTest {
         authService.loginWithGoogle(GoogleLoginRequest.builder().idToken("tok").attribution(attribution).build());
 
         verify(campaignAttributionService, never()).apply(any(), any());
+        verify(campaignAttributionService).applyOnLogin(existing, attribution);
+    }
+
+    // ── Attribution khi đăng nhập account cũ ──
+
+    private Account activeOldAccount() {
+        return Account.builder().id(UUID.randomUUID()).email("old@user.com").passwordHash("h")
+                .status(AccountStatus.ACTIVE).googleId("gid-1").roles(Set.of()).build();
+    }
+
+    private void stubEmailLogin(Account account) {
+        when(maintenanceState.current()).thenReturn(MaintenanceState.Snapshot.OFF);
+        when(accountRepository.findWithRolesByEmail("old@user.com")).thenReturn(Optional.of(account));
+        when(passwordEncoder.matches("pw", "h")).thenReturn(true);
+        when(jwtService.generateAccessToken(any())).thenReturn("a");
+        when(jwtService.getAccessTokenTtl()).thenReturn(300L);
+        when(refreshTokenService.issue(any())).thenReturn("r");
+    }
+
+    private LoginRequest loginRequest() {
+        return LoginRequest.builder().email("old@user.com").password("pw").attribution(attribution).build();
+    }
+
+    @Test
+    void emailLogin_attributionResolved_savesAccount() {
+        Account account = activeOldAccount();
+        stubEmailLogin(account);
+        when(campaignAttributionService.applyOnLogin(account, attribution)).thenReturn(true);
+
+        authService.login(loginRequest());
+
+        verify(accountRepository).save(account);
+    }
+
+    @Test
+    void emailLogin_nothingResolved_doesNotSave() {
+        Account account = activeOldAccount();
+        stubEmailLogin(account);
+        when(campaignAttributionService.applyOnLogin(account, attribution)).thenReturn(false);
+
+        authService.login(loginRequest());
+
+        verify(accountRepository, never()).save(any());
+    }
+
+    @Test
+    void emailLogin_attributionThrows_loginStillSucceeds() {
+        Account account = activeOldAccount();
+        stubEmailLogin(account);
+        when(campaignAttributionService.applyOnLogin(any(), any())).thenThrow(new RuntimeException("boom"));
+
+        assertThatCode(() -> authService.login(loginRequest())).doesNotThrowAnyException();
+    }
+
+    @Test
+    void emailLogin_saveThrows_loginStillSucceeds() {
+        Account account = activeOldAccount();
+        stubEmailLogin(account);
+        when(campaignAttributionService.applyOnLogin(account, attribution)).thenReturn(true);
+        when(accountRepository.save(any(Account.class))).thenThrow(new RuntimeException("db"));
+
+        assertThatCode(() -> authService.login(loginRequest())).doesNotThrowAnyException();
+    }
+
+    @Test
+    void googleLogin_existingAccount_attributionThrows_loginStillSucceeds() {
+        Account existing = activeOldAccount();
+        when(googleTokenService.verify("tok")).thenReturn(payload("old@user.com"));
+        when(accountRepository.findWithRolesByEmail("old@user.com")).thenReturn(Optional.of(existing));
+        when(campaignAttributionService.applyOnLogin(any(), any())).thenThrow(new RuntimeException("boom"));
+        when(jwtService.generateAccessToken(any())).thenReturn("a");
+        when(jwtService.getAccessTokenTtl()).thenReturn(300L);
+        when(refreshTokenService.issue(any())).thenReturn("r");
+
+        assertThatCode(() -> authService.loginWithGoogle(
+                GoogleLoginRequest.builder().idToken("tok").attribution(attribution).build())).doesNotThrowAnyException();
     }
 
     @Test

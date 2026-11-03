@@ -113,13 +113,41 @@ public class AdminCampaignStatsRepository {
         jdbc.query("""
                 SELECT %s AS grp, COUNT(*) AS signups, COUNT(*) FILTER (WHERE status <> 'UNVERIFIED') AS verified
                 FROM accounts
-                WHERE acq_campaign_id IS NOT NULL AND created_at >= :from AND created_at < :to %s
+                WHERE acq_campaign_id IS NOT NULL AND NOT acq_via_login AND created_at >= :from AND created_at < :to %s
                 GROUP BY grp
                 """.formatted(groupCol, campaignId == null ? "" : "AND acq_campaign_id = :cid"),
                 params(campaignId, fromUtc, toUtc),
                 rs -> {
                     if (rs.getString("grp") != null) {
                         result.put(rs.getString("grp"), new SignupStats(rs.getLong("signups"), rs.getLong("verified")));
+                    }
+                });
+        return result;
+    }
+
+    // ── Returning users: account cũ được gán chiến dịch lúc đăng nhập (acq_attributed_at — UTC) ──
+
+    public Map<String, Long> returningByCampaign(UUID campaignId, LocalDateTime fromUtc, LocalDateTime toUtc) {
+        return returning("acq_campaign_id", campaignId, fromUtc, toUtc);
+    }
+
+    public Map<String, Long> returningByPlatform(UUID campaignId, LocalDateTime fromUtc, LocalDateTime toUtc) {
+        return returning("acq_platform", campaignId, fromUtc, toUtc);
+    }
+
+    private Map<String, Long> returning(String groupCol, UUID campaignId, LocalDateTime fromUtc, LocalDateTime toUtc) {
+        Map<String, Long> result = new LinkedHashMap<>();
+        jdbc.query("""
+                SELECT %s AS grp, COUNT(*) AS c
+                FROM accounts
+                WHERE acq_campaign_id IS NOT NULL AND acq_via_login
+                  AND acq_attributed_at >= :from AND acq_attributed_at < :to %s
+                GROUP BY grp
+                """.formatted(groupCol, campaignId == null ? "" : "AND acq_campaign_id = :cid"),
+                params(campaignId, fromUtc, toUtc),
+                rs -> {
+                    if (rs.getString("grp") != null) {
+                        result.put(rs.getString("grp"), rs.getLong("c"));
                     }
                 });
         return result;
@@ -164,7 +192,7 @@ public class AdminCampaignStatsRepository {
         jdbc.query("""
                 SELECT %s AS src, COUNT(*) AS c
                 FROM accounts
-                WHERE created_at >= :from AND created_at < :to
+                WHERE NOT acq_via_login AND created_at >= :from AND created_at < :to
                 GROUP BY src ORDER BY c DESC, src LIMIT %d
                 """.formatted(SOURCE_EXPR.formatted("acq_source"), MAX_SOURCES),
                 params(null, fromUtc, toUtc),

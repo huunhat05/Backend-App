@@ -48,6 +48,8 @@ public class CampaignDetailResponse {
         private long botClicks;
         private long signups;
         private long verifiedSignups;
+        /** Account cũ được gán chiến dịch lúc đăng nhập trong kỳ (không tính vào signups). */
+        private long returningUsers;
         private long proBuyers;
         private long revenue;
     }
@@ -63,6 +65,7 @@ public class CampaignDetailResponse {
         private long clicks;
         private long uniqueVisitors;
         private long signups;
+        private long returningUsers;
         private long proBuyers;
         private long revenue;
         /** ANDROID / IOS / DESKTOP / OTHER → số lượt bấm được đếm. */

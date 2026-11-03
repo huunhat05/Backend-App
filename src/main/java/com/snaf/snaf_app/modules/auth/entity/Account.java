@@ -72,6 +72,15 @@ public class Account extends BaseEntity {
     @Column(name = "acq_campaign", length = 100)
     private String acqCampaign;
 
+    // true: attribution được gán lúc ĐĂNG NHẬP (account cũ) — không tính là đăng ký mới trong thống kê.
+    @Column(name = "acq_via_login", nullable = false)
+    @Builder.Default
+    private boolean acqViaLogin = false;
+
+    // Thời điểm gán chiến dịch (UTC naive, giống created_at).
+    @Column(name = "acq_attributed_at")
+    private LocalDateTime acqAttributedAt;
+
     // LAZY (default): các query account thường (verify OTP, resend, check tồn tại)
     // không cần roles. Path cần roles (login/refresh → sinh JWT) dùng
     // findWithRolesBy... (@EntityGraph) trong AccountRepository.

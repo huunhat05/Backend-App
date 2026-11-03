@@ -21,6 +21,8 @@ public class DashboardOverviewResponse {
     private LocalDate today;
 
     private long revenueToday;
+    /** Số đơn PAID hôm nay (theo ngày thanh toán, giờ VN). */
+    private long paidOrdersToday;
     private long revenueThisMonth;
     private long paidOrdersThisMonth;
 

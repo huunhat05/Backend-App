@@ -70,9 +70,12 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
         AdminDateRange last7 = new AdminDateRange(today.minusDays(6), today);
         Object[] recent = reviewRepository.periodAggregate(last7.fromUtc(), last7.toUtc()).getFirst();
 
+        var todayTotals = statsRepository.revenueTotals(todayRange.fromVn(), todayRange.toVn());
+
         return DashboardOverviewResponse.builder()
                 .today(today)
-                .revenueToday(statsRepository.revenueTotals(todayRange.fromVn(), todayRange.toVn()).revenue())
+                .revenueToday(todayTotals.revenue())
+                .paidOrdersToday(todayTotals.orders())
                 .revenueThisMonth(month.revenue())
                 .paidOrdersThisMonth(month.orders())
                 .activePro(statsRepository.activePro(nowVn))
